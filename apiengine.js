@@ -2989,6 +2989,88 @@ if (isFirefoxWEB4DateFlow) {
         if (exactBookBtn) {
             var bLabel = (exactBookBtn.innerText || exactBookBtn.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
             triggerRealWeb4Click(exactBookBtn);
+            var web4PostBookRetryLimit = 20;
+            var web4PostBookRetry = 0;
+            var web4ReachedPassenger = false;
+
+            function isWeb4PassengerReadyNow() {
+                var hrefNow = String(window.location.href || '').toLowerCase();
+                var hasPsgnInput = Boolean(
+                    document.querySelector('input[formcontrolname="passengerName"], input[placeholder*="Full Name"], input[placeholder*="Govt"], button.btn-new-passenger')
+                );
+                return hrefNow.indexOf('psgninput') !== -1 || hasPsgnInput;
+            }
+
+            for (var pCheck = 0; pCheck < 16; pCheck++) {
+                await new Promise(function(r) { setTimeout(r, 250); });
+                if (isWeb4PassengerReadyNow()) {
+                    web4ReachedPassenger = true;
+                    break;
+                }
+                if (detectAndCloseIRCTCError() || getWEB4ToastError()) {
+                    break;
+                }
+            }
+
+           while (!web4ReachedPassenger && web4PostBookRetry < web4PostBookRetryLimit) {
+                if (isWeb4PassengerReadyNow()) {
+                    web4ReachedPassenger = true;
+                    break;
+                }
+                var postBookErr = detectAndCloseIRCTCError() || getWEB4ToastError();
+                if (postBookErr) {
+                    closeAnyIRCTCErrors();
+                    await new Promise(function(r) { setTimeout(r, 150); });
+                }
+                web4PostBookRetry++;
+                diagnosticLogs.push(
+                    'WEB4: Book ke baad passenger page nahi aaya' +
+                    (postBookErr ? ' (' + postBookErr + ')' : '') +
+                    ' -> retrying Book (' + web4PostBookRetry + '/' + web4PostBookRetryLimit + ')'
+                );
+                await liveProgress(
+                    'BOOKING RETRY',
+                    'WEB4 Book retry (' + web4PostBookRetry + '/' + web4PostBookRetryLimit + ')...',
+                    42
+                );
+
+                var retryCard = getWeb4TrainContainer();
+                var retryBookBtn = retryCard ? getWeb4ActionCandidates(retryCard).find(function(b) {
+                    var bTxt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                    var isBook = bTxt === 'BOOK NOW' || bTxt === 'BOOK' || bTxt.indexOf('BOOK NOW') === 0 || bTxt.indexOf('BOOK ') === 0;
+                    if (!isBook) return false;
+
+                    var node = b;
+                    for (var depth = 0; depth < 6 && node && retryCard.contains(node); depth++) {
+                        var nTxt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                        var hasWanted = wantedClassRegex.test(nTxt) || nTxt.indexOf(wantedFullName) !== -1;
+                        var hasOther = otherClasses.some(function(oc) {
+                            return new RegExp('(^|[^A-Z0-9])' + oc + '([^A-Z0-9]|$)').test(nTxt);
+                        });
+                        if (hasWanted && !hasOther) return true;
+                        node = node.parentElement;
+                    }
+                    return false;
+                }) : null;
+
+                if (retryBookBtn) {
+                    triggerRealWeb4Click(retryBookBtn);
+                }
+
+                for (var wPoll = 0; wPoll < 12; wPoll++) {
+                    await new Promise(function(r) { setTimeout(r, 250); });
+                    if (isWeb4PassengerReadyNow()) {
+                        web4ReachedPassenger = true;
+                        break;
+                    }
+                    if (detectAndCloseIRCTCError() || getWEB4ToastError()) {
+                        closeAnyIRCTCErrors();
+                        await new Promise(function(r) { setTimeout(r, 150); });
+                        break;
+                    }
+                }
+            }
+            
             journeyDateSelected = true;
             bookNowClicked = true;
             web4ActionDone = true;
