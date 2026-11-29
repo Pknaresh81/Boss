@@ -3791,7 +3791,7 @@ if (isFirefoxWEB4DateFlow) {
                 diagnosticLogs.push("UPI Selection Error: " + payErr.message);
             }
 
-            await new Promise(function(r) { setTimeout(r, 3000); });
+            await new Promise(function(r) { setTimeout(r, 1000); });
 
             var loginModalOpen = document.querySelector('input[formcontrolname="userid"]');
             var pageBodyUpper = (document.body.innerText || '').toUpperCase();
@@ -3934,7 +3934,7 @@ if (isFirefoxWEB4PaymentCalculateFare) {
     if (!continueBtn1) {
         return { success: false, error: 'First continue button nahi mila.', logs: diagnosticLogs };
     }
-    await new Promise(function(r) { setTimeout(r, 1500); });
+    await new Promise(function(r) { setTimeout(r, 500); });
     continueBtn1 = findContinueButton(false);
     if (!continueBtn1) {
         return { success: false, error: 'First continue button 1500ms state wait ke baad nahi mila.', logs: diagnosticLogs };
