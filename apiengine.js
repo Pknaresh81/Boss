@@ -2088,6 +2088,27 @@ result = await this.page.evaluate(script);
             }
         }
 
+
+        function closeAnyIRCTCErrors() {
+    var closeSelectors = [
+        'a.ui-toast-close-icon',
+        '.ui-toast-close-icon',
+        '.pi-times',
+        '.ui-toast button',
+        '[aria-label*="close" i]'
+    ];
+    for (var s = 0; s < closeSelectors.length; s++) {
+        var btns = Array.from(document.querySelectorAll(closeSelectors[s]));
+        for (var b = 0; b < btns.length; b++) {
+            try {
+                if (btns[b] && btns[b].isConnected) {
+                    btns[b].click();
+                }
+            } catch (_) {}
+        }
+    }
+}
+
         try {
             var currentUrl = window.location.href;
             diagnosticLogs.push("Current Browser URL: " + currentUrl);
@@ -2722,25 +2743,16 @@ if (isFirefoxWEB4) {
                             if ((selected || parentSelected) && dateBoxesVisible) break;
                         }
 
-                        // Agar class active/selected dikh rahi hai lekin date/availability boxes hide hain, to ek baar aur click karke expand karein
-                        if (!classClickErrorMsg && !dateBoxesVisible) {
-                            diagnosticLogs.push('Journey date card hidden after class click. Re-clicking class to expand date boxes...');
-                            try {
-                                matchedClassBox.click();
-                                for (var expWait = 0; expWait < 10; expWait++) {
-                                    await new Promise(function(r) { setTimeout(r, 250); });
-                                    classClickErrorMsg = detectAndCloseIRCTCError();
-                                    if (classClickErrorMsg) break;
-                                    var expandedCard = findFreshTrainCard() || targetCard;
-                                    if (hasVisibleJourneyDateBoxes(expandedCard)) {
-                                        targetCard = expandedCard;
-                                        dateBoxesVisible = true;
-                                        diagnosticLogs.push('Journey date card expanded and visible now.');
-                                        break;
-                                    }
-                                }
-                            } catch (_) {}
-                        }
+// Agar class click ke baad date boxes turant nahi dikhe, to dubara click karne ke bajay thoda wait karke check karein
+if (!classClickErrorMsg && !dateBoxesVisible) {
+    await new Promise(function(r) { setTimeout(r, 600); });
+    var expandedCard = findFreshTrainCard() || targetCard;
+    if (hasVisibleJourneyDateBoxes(expandedCard)) {
+        targetCard = expandedCard;
+        dateBoxesVisible = true;
+        diagnosticLogs.push('Journey date card visible after wait.');
+    }
+}
 
                         if (classClickErrorMsg) {
                             classErrorRetryCount++;
@@ -3289,6 +3301,8 @@ if (isFirefoxWEB4DateFlow) {
                         return false;
                     }
 
+                    var lastBookHadError = false;
+
         for (var bTry = 0; bTry < bookRetryLimit && !passengerPageReached; bTry++) {
                         if (checkPassengerPage()) break;
                         detectAndCloseIRCTCError();
@@ -3361,11 +3375,14 @@ if (isFirefoxWEB4DateFlow) {
                             continue;
                         }
 
-                        if (bTry > 0) {
-                            diagnosticLogs.push("Retry attempt #" + (bTry + 1) + ": Re-selecting Class & Date before Book Now...");
-                            await reselectClassAndDateForRetry(targetCard);
-                            targetCard = findFreshTrainCard() || targetCard;
-                        }
+    if (bTry > 0) {
+    if (lastBookHadError) {
+        diagnosticLogs.push("Error ke baad retry #" + (bTry + 1) + ": Re-selecting Class & Date...");
+        await reselectClassAndDateForRetry(targetCard);
+        lastBookHadError = false;
+    }
+    targetCard = findFreshTrainCard() || targetCard;
+}
 
                         var bookBtn = Array.from(targetCard.querySelectorAll('button, a')).find(function(b) {
                             var t = (b.innerText || b.textContent || '').trim().toUpperCase();
@@ -3413,6 +3430,7 @@ if (isFirefoxWEB4DateFlow) {
 
                                 if (bookNowErrorFound) {
                                     bookNowErrorRetryCount++;
+                                    lastBookHadError = true;
                                     diagnosticLogs.push(
                                         "IRCTC BOOK error detected (" + detectedBookErrorText + "). Retry " +
                                         bookNowErrorRetryCount + "/" + bookNowErrorRetryLimit
@@ -3793,42 +3811,26 @@ if (isFirefoxWEB4DateFlow) {
 
             await new Promise(function(r) { setTimeout(r, 1000); });
 
-            var loginModalOpen = document.querySelector('input[formcontrolname="userid"]');
-            var pageBodyUpper = (document.body.innerText || '').toUpperCase();
-            var currentHour = new Date().getHours();
-            var tatkalSlot = currentHour === 10 ? '10:00 AM (AC)' : currentHour === 11 ? '11:00 AM (Non-AC)' : 'Tatkal';
+           var loginModalOpen = document.querySelector('input[formcontrolname="userid"]');
+var isLoginModalVisible = Boolean(
+    loginModalOpen &&
+    loginModalOpen.isConnected &&
+    loginModalOpen.offsetParent !== null
+);
+var currentHour = new Date().getHours();
+var tatkalSlot = currentHour === 10 ? '10:00 AM (AC)' : currentHour === 11 ? '11:00 AM (Non-AC)' : 'Tatkal';
 
-            if (loginModalOpen || (pageBodyUpper.includes('LOGIN') && !pageBodyUpper.includes('LOGOUT') && !isFirefoxWEB4)) {
-                return {
-                    success: false,
-                    error: 'IRCTC Session Logged Out at ' + tatkalSlot + ' time!',
-                    logs: diagnosticLogs
-                };
-            }
+if (isLoginModalVisible && !isFirefoxWEB4) {
+    return {
+        success: false,
+        error: 'IRCTC Session Logged Out at ' + tatkalSlot + ' time!',
+        logs: diagnosticLogs
+    };
+}
 
 // FIRST CONTINUE / WEB4 CALCULATE FARE
 var isFirefoxWEB4PaymentCalculateFare =
     String(payload.browserType || '').trim().toUpperCase() === 'WEB4';
-
-function closeAnyIRCTCErrors() {
-    var closeSelectors = [
-        'a.ui-toast-close-icon',
-        '.ui-toast-close-icon',
-        '.pi-times',
-        '.ui-toast button',
-        '[aria-label*="close" i]'
-    ];
-    for (var s = 0; s < closeSelectors.length; s++) {
-        var btns = Array.from(document.querySelectorAll(closeSelectors[s]));
-        for (var b = 0; b < btns.length; b++) {
-            try {
-                if (btns[b] && btns[b].isConnected) {
-                    btns[b].click();
-                }
-            } catch (_) {}
-        }
-    }
-}
 
 function isButtonClickable(btn) {
     if (!btn || !btn.isConnected || btn.offsetParent === null) return false;
@@ -4933,7 +4935,7 @@ await this.checkPreLoginAvailabilityFromUI(bookingData);
 
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
-
+this.page.on('response', tokenResponseHandler);
 // EXISTING AUTO LOGIN / SESSION CHECK
 await this.autoLogin(username, password);
 
@@ -6339,6 +6341,7 @@ console.log(
     '[BOOKING] Booking successfully confirmed. PNR:',
     finalPNR
 );
+this.page.off('response', tokenResponseHandler);
 return {
     success: true,
     supported: true,
@@ -6346,7 +6349,9 @@ return {
     data: stepResult,
     payment: paymentResult
 };
+
 } catch (error) {
+    this.page.off('response', tokenResponseHandler);
     console.error(
         '[API] Sequence execution failed:',
         error.message
