@@ -732,6 +732,20 @@ body {
 }
 
 /* FORCE IRCTC ID, PAYMENT, ALT PAYMENT & MOBILE IN ONE SINGLE LINE */
+/* PASSENGER ROW WITH CATERING (5 FIELDS IN ONE LINE & COMPACT NAME) */
+#passengers-rows-container > div {
+    display: grid !important;
+    grid-template-columns: 1.25fr 0.6fr 0.8fr 0.95fr 0.95fr !important;
+    gap: 5px !important;
+    align-items: center !important;
+}
+
+#passengers-rows-container input[id^="p-name-"] {
+    min-width: 0 !important;
+    padding: 3px 6px !important;
+    font-size: 11px !important;
+}
+
 #account-payment-mobile-row {
     display: flex !important;
     flex-direction: row !important;
@@ -1965,6 +1979,18 @@ function renderPassengerInputs() {
                 <option value="Side Lower">Side Lower</option>
             </select>
 
+            <select
+                id="p-food-${i}"
+            >
+                <option value="Veg" selected>Veg</option>
+                <option value="Non Veg">Non Veg</option>
+                <option value="No Food">No Food</option>
+                <option value="Jain Meal">Jain Meal</option>
+                <option value="Veg (Diabetic)">Veg (Diabetic)</option>
+                <option value="Non Veg (Diabetic)">Non Veg (Diabetic)</option>
+                <option value="Tea / Coffee">Tea / Coffee</option>
+            </select>
+
         </div>
 
         `;
@@ -2009,12 +2035,13 @@ function saveTicketToQueue() {
 
         const name = nameElement.value.trim().toUpperCase();
 
- if (name !== "") {
+if (name !== "") {
  passengersList.push({
     name,
     age: document.getElementById(`p-age-${i}`).value,
     gender: document.getElementById(`p-gender-${i}`).value,
-    berth: document.getElementById(`p-berth-${i}`).value
+    berth: document.getElementById(`p-berth-${i}`).value,
+    food: document.getElementById(`p-food-${i}`)?.value || "Veg"
 });
         }
     }
@@ -2292,6 +2319,11 @@ function editTicket(idx) {
 
         document.getElementById(`p-berth-${n}`).value =
             p.berth || "No Preference";
+
+        if (document.getElementById(`p-food-${n}`)) {
+            document.getElementById(`p-food-${n}`).value =
+                p.food || "Veg";
+        }
 
     });
 
@@ -2587,6 +2619,11 @@ browserType:
                     berth:
                         String(
                             passenger?.berth || ""
+                        ),
+
+                    food:
+                        String(
+                            passenger?.food || "Veg"
                         ),
 
                 })
@@ -2895,6 +2932,11 @@ console.log("[QUOTA 2] ticket =", ticket);
                         berth:
                             String(
                                 passenger?.berth || ""
+                            ),
+
+                        food:
+                            String(
+                                passenger?.food || "Veg"
                             ),
 
                     })

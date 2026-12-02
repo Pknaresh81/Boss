@@ -3711,6 +3711,109 @@ if (isFirefoxWEB4DateFlow) {
                     }
 
                     diagnosticLogs.push('Passenger ' + (i + 1) + ' Name, Age and Gender filled together (' + wantedGender + ').');
+                    // CATERING / FOOD CHOICE SELECTION (IF AVAILABLE ON TRAIN)
+                    try {
+                        var wantedFood = String(p.food || p.meal || 'Veg').trim();
+                        var wantedFoodUpper = wantedFood.toUpperCase();
+
+                        // IRCTC code & label mapping
+                        var foodAliases = [wantedFoodUpper];
+                        if (wantedFoodUpper === 'VEG') foodAliases.push('VEGETARIAN', 'V');
+                        else if (wantedFoodUpper === 'NON VEG') foodAliases.push('NON-VEG', 'NON VEGETARIAN', 'N');
+                        else if (wantedFoodUpper === 'NO FOOD') foodAliases.push('NO FOOD', 'DONT WANT FOOD', "DON'T WANT FOOD", 'NONE', 'D');
+                        else if (wantedFoodUpper === 'JAIN MEAL') foodAliases.push('JAIN', 'J');
+                        else if (wantedFoodUpper === 'VEG (DIABETIC)') foodAliases.push('VEG DIABETIC', 'DIABETIC VEG');
+                        else if (wantedFoodUpper === 'NON VEG (DIABETIC)') foodAliases.push('NON VEG DIABETIC', 'NON-VEG DIABETIC', 'DIABETIC NON VEG');
+                        else if (wantedFoodUpper === 'TEA / COFFEE') foodAliases.push('TEA', 'COFFEE', 'TEA/COFFEE');
+
+                        function matchFoodText(textVal) {
+                            var clean = String(textVal || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                            if (!clean) return false;
+                            return foodAliases.some(function(alias) {
+                                return clean === alias || clean.indexOf(alias) === 0;
+                            });
+                        }
+
+                        var foodFieldFound = false;
+
+                        if (String(payload.browserType || '').trim().toUpperCase() === 'WEB4') {
+                            var web4FoodDropdowns = Array.from(
+                                document.querySelectorAll('p-dropdown[formcontrolname*="food" i], p-dropdown[formcontrolname*="meal" i], p-dropdown[formcontrolname*="catering" i]')
+                            ).filter(function(el) { return el.getClientRects().length > 0; });
+
+                            var web4FoodDropdown = web4FoodDropdowns[0] || null;
+                            if (web4FoodDropdown) {
+                                foodFieldFound = true;
+                                var curFoodLbl = web4FoodDropdown.querySelector('.ui-dropdown-label, .p-dropdown-label');
+                                var curFoodTxt = curFoodLbl ? (curFoodLbl.innerText || '').trim() : '';
+                                if (!matchFoodText(curFoodTxt)) {
+                                    var fTrigger = web4FoodDropdown.querySelector('.ui-dropdown-trigger, .p-dropdown-trigger') || web4FoodDropdown;
+                                    fTrigger.click();
+                                    await new Promise(function(r) { setTimeout(r, 150); });
+                                    var fOpt = Array.from(
+                                        document.querySelectorAll('.ui-dropdown-panel li[role="option"], .p-dropdown-panel li[role="option"], li[role="option"]')
+                                    ).filter(function(o) { return o.getClientRects().length > 0; }).find(function(o) {
+                                        return matchFoodText(o.getAttribute('aria-label') || o.innerText || o.textContent);
+                                    });
+                                    if (fOpt) {
+                                        fOpt.click();
+                                        await new Promise(function(r) { setTimeout(r, 150); });
+                                        diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' catering selected -> ' + wantedFood);
+                                    }
+                                }
+                            }
+                        } else {
+                            // 1. Native <select> check
+                            var foodSelects = Array.from(
+                                document.querySelectorAll('select[formcontrolname*="food" i], select[formcontrolname*="meal" i], select[formcontrolname*="catering" i]')
+                            ).filter(function(el) { return el.offsetParent !== null; });
+
+                            var fSelect = foodSelects[i] || null;
+                            if (fSelect) {
+                                foodFieldFound = true;
+                                var matchedFoodOpt = Array.from(fSelect.options || []).find(function(opt) {
+                                    return matchFoodText(opt.text || opt.innerText) || matchFoodText(opt.value);
+                                });
+                                if (matchedFoodOpt) {
+                                    var nativeFoodSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+                                    nativeFoodSetter.call(fSelect, matchedFoodOpt.value);
+                                    fSelect.dispatchEvent(new Event('input', { bubbles: true }));
+                                    fSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                                    fSelect.dispatchEvent(new Event('blur', { bubbles: true }));
+                                    diagnosticLogs.push('Passenger ' + (i + 1) + ' catering selected -> ' + wantedFood);
+                                }
+                            } else {
+                                // 2. PrimeNG p-dropdown check
+                                var primeFoodDropdowns = Array.from(
+                                    document.querySelectorAll('p-dropdown[formcontrolname*="food" i], p-dropdown[formcontrolname*="meal" i], p-dropdown[formcontrolname*="catering" i]')
+                                ).filter(function(el) { return el.offsetParent !== null; });
+
+                                var primeFoodDropdown = primeFoodDropdowns[i] || null;
+                                if (primeFoodDropdown) {
+                                    foodFieldFound = true;
+                                    var pTrigger = primeFoodDropdown.querySelector('.ui-dropdown-trigger, .p-dropdown-trigger') || primeFoodDropdown;
+                                    pTrigger.click();
+                                    await new Promise(function(r) { setTimeout(r, 150); });
+                                    var pOpt = Array.from(
+                                        document.querySelectorAll('.ui-dropdown-panel li, .p-dropdown-panel li, li[role="option"]')
+                                    ).filter(function(o) { return o.getClientRects().length > 0; }).find(function(o) {
+                                        return matchFoodText(o.innerText || o.textContent);
+                                    });
+                                    if (pOpt) {
+                                        pOpt.click();
+                                        await new Promise(function(r) { setTimeout(r, 120); });
+                                        diagnosticLogs.push('Passenger ' + (i + 1) + ' catering selected -> ' + wantedFood);
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!foodFieldFound) {
+                            diagnosticLogs.push('Passenger ' + (i + 1) + ': Catering field not available on this train, skipped safely.');
+                        }
+                    } catch (foodErr) {
+                        diagnosticLogs.push('Catering skip/error (non-blocking): ' + (foodErr && foodErr.message ? foodErr.message : String(foodErr)));
+                    }
                     await new Promise(function(resolve) { setTimeout(resolve, 100); });
                 }
             }
