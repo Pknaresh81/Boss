@@ -2533,18 +2533,91 @@ result = await this.page.evaluate(script);
                         var isACClass = acClasses.indexOf(classForTiming) !== -1;
                         var tatkalHour = isACClass ? 10 : 11;
                         var tatkalMinute = 0;
-                        var tatkalSecond = 1;
+                        var tatkalSecond = 0;
+                        var tatkalExtraMs = 500;
                         diagnosticLogs.push("Tatkal timing detected.");
                         diagnosticLogs.push("Selected class: " + classForTiming);
-                        diagnosticLogs.push("Tatkal opening time: " + (tatkalHour === 10 ? "10:00:01 AM" : "11:00:01 AM"));
+                        diagnosticLogs.push("Tatkal opening time: " + (tatkalHour === 10 ? "10:00:00 AM" : "11:00:00 AM"));
+
+                        var clockOffsetMs = 0;
+                        var lastSyncedAt = 0;
+
+                        async function syncIrctcClockOffset() {
+                            try {
+                                var serverMs = await (async function() {
+                                    try {
+                                        var t0 = Date.now();
+                                        var res = await fetch(window.location.origin + '/nget/', {
+                                            method: 'HEAD',
+                                            cache: 'no-store'
+                                        });
+                                        var t1 = Date.now();
+                                        var dateHdr = res.headers.get('date');
+                                        if (dateHdr) {
+                                            var parsed = Date.parse(dateHdr);
+                                            if (!isNaN(parsed) && parsed > 0) {
+                                                return parsed + Math.round((t1 - t0) / 2);
+                                            }
+                                        }
+                                    } catch (_) {}
+
+                                    try {
+                                        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                                        var timerId = ctrl ? setTimeout(function() { ctrl.abort(); }, 1200) : null;
+                                        var t2 = Date.now();
+                                        var apiRes = await fetch('https://worldtimeapi.org/api/timezone/Asia/Kolkata', {
+                                            cache: 'no-store',
+                                            signal: ctrl ? ctrl.signal : undefined
+                                        });
+                                        var t3 = Date.now();
+                                        if (timerId) clearTimeout(timerId);
+                                        if (apiRes && apiRes.ok) {
+                                            var apiData = await apiRes.json();
+                                            var baseMs = (typeof apiData?.unixtime === 'number')
+                                                ? apiData.unixtime * 1000
+                                                : (apiData?.datetime ? Date.parse(apiData.datetime) : NaN);
+                                            if (!isNaN(baseMs) && baseMs > 0) {
+                                                return baseMs + Math.round((t3 - t2) / 2);
+                                            }
+                                        }
+                                    } catch (_) {}
+
+                                    return null;
+                                })();
+
+                                if (typeof serverMs === 'number' && !isNaN(serverMs) && serverMs > 0) {
+                                    clockOffsetMs = serverMs - Date.now();
+                                    lastSyncedAt = Date.now();
+                                    diagnosticLogs.push("Tatkal clock synced with server/IST. Offset (ms): " + clockOffsetMs);
+                                }
+                            } catch (syncErr) {
+                                diagnosticLogs.push("Tatkal clock sync fallback to local clock: " + (syncErr && syncErr.message ? syncErr.message : String(syncErr)));
+                            }
+                        }
+
+                        function getSyncedDate() {
+                            return new Date(Date.now() + clockOffsetMs);
+                        }
+
+                        function getTargetOpeningMs() {
+                            var syncedNow = getSyncedDate();
+                            var targetDate = new Date(syncedNow.getTime());
+                            targetDate.setHours(tatkalHour, tatkalMinute, tatkalSecond, tatkalExtraMs);
+                            if (targetDate.getTime() <= syncedNow.getTime() - 1000) {
+                                targetDate.setDate(targetDate.getDate() + 1);
+                            }
+                            return targetDate.getTime();
+                        }
+
+                        await syncIrctcClockOffset();
+                        var targetOpeningEpochMs = getTargetOpeningMs();
 
                         while (true) {
-                            var now = new Date();
-                            var currentSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-                            var openingSeconds = tatkalHour * 3600 + tatkalMinute * 60 + tatkalSecond;
-                            var remaining = openingSeconds - currentSeconds;
-                            if (remaining <= 0) break;
+                            var syncedNowMs = Date.now() + clockOffsetMs;
+                            var remainingMs = targetOpeningEpochMs - syncedNowMs;
+                            if (remainingMs <= 0) break;
 
+                            var remaining = Math.ceil(remainingMs / 1000);
                             var mins = Math.floor(remaining / 60);
                             var secs = remaining % 60;
                             var timerText =
@@ -2563,7 +2636,16 @@ result = await this.page.evaluate(script);
                                     }
                                 } catch (e) {}
                             }
-                            await new Promise(function(r) { setTimeout(r, remaining <= 5 ? 250 : 500); });
+
+                            if (remainingMs > 5000 && (Date.now() - lastSyncedAt >= 25000)) {
+                                await syncIrctcClockOffset();
+                                targetOpeningEpochMs = getTargetOpeningMs();
+                            }
+
+                            var stepSleep = remainingMs > 2000
+                                ? Math.min(500, remainingMs - 1500)
+                                : Math.min(100, remainingMs);
+                            await new Promise(function(r) { setTimeout(r, Math.max(20, stepSleep)); });
                         }
                         await liveProgress('TATKAL OPEN', 'Train select kar rahe hain...', 40);
                     }
