@@ -731,6 +731,34 @@ body {
     display: flex !important;
 }
 
+/* FORCE IRCTC ID, PAYMENT, ALT PAYMENT & MOBILE IN ONE SINGLE LINE */
+#account-payment-mobile-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 6px !important;
+    width: 100% !important;
+    flex-wrap: nowrap !important;
+}
+
+#account-payment-mobile-row > div {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+}
+
+#account-payment-mobile-row > div:nth-child(4) {
+    flex: 0.85 1 0 !important;
+}
+
+#account-payment-mobile-row input,
+#account-payment-mobile-row select {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 3px 6px !important;
+    font-size: 11px !important;
+}
+
 </style>
 
 <script id="BOSS_NON_BLOCKING_ALERT_FIX">
@@ -1050,6 +1078,26 @@ body {
                                         AC First Class (1A)
                                     </option>
 
+                                    <option value="2S">
+                                        Second Sitting (2S)
+                                    </option>
+
+                                    <option value="CC">
+                                        AC Chair Car (CC)
+                                    </option>
+
+                                    <option value="EC">
+                                        Executive Chair Car (EC)
+                                    </option>
+
+                                    <option value="EA">
+                                        Anubhuti Class (EA)
+                                    </option>
+
+                                    <option value="EV">
+                                        Vistadome AC (EV)
+                                    </option>
+
                                 </select>
                             </div>
 
@@ -1114,8 +1162,8 @@ body {
                         </div>
 
 
-                        <!-- ACCOUNT / PAYMENT / MOBILE -->
-                        <div class="border-t border-slate-200 pt-3 grid grid-cols-3 gap-3">
+                       <!-- ACCOUNT / PAYMENT / MOBILE -->
+                        <div id="account-payment-mobile-row" class="border-t border-slate-200 pt-3">
 
                             <div>
 
@@ -1146,18 +1194,32 @@ body {
                             <div>
 
                                 <label class="text-slate-600 block mb-1">
+                                    Alternative Payment
+                                </label>
+
+                                <select id="inp-alt-pay"
+                                        class="w-full bg-slate-50 border border-slate-300 rounded p-2 text-slate-800">
+                                    <option value="">Alternative Payment</option>
+                                </select>
+
+                            </div>
+
+
+                            <div>
+
+                                <label class="text-slate-600 block mb-1">
                                     Mobile Number
                                 </label>
 
                                 <input type="text"
                                        id="mobileNumber"
-                                       placeholder="Enter Mobile No"
+                                       placeholder="Mobile No"
+                                       maxlength="10"
                                        class="w-full bg-slate-50 border border-slate-300 rounded p-2 text-slate-800">
 
                             </div>
 
                         </div>
-
 
                         <div class="flex justify-between items-center pt-2">
 
@@ -1929,6 +1991,7 @@ function saveTicketToQueue() {
     const bookingDate = document.getElementById("bookingDate").value;
     const irctc = document.getElementById("inp-irctc").value;
     const payment = document.getElementById("inp-pay").value;
+    const altPayment = document.getElementById("inp-alt-pay")?.value || "";
     const mobile = document.getElementById("mobileNumber").value.trim();
     const confirmedOnly = document.getElementById("confirmedOnly").checked;
 
@@ -1981,6 +2044,7 @@ function saveTicketToQueue() {
         class: cls,
         bookingDate,
         payment,
+        altPayment,
         mobile,
         confirmedOnly,
         passengers: passengersList,
@@ -2191,6 +2255,11 @@ function editTicket(idx) {
 
     document.getElementById("inp-pay").value =
         ticket.payment || "";
+
+    if (document.getElementById("inp-alt-pay")) {
+        document.getElementById("inp-alt-pay").value =
+            ticket.altPayment || "";
+    }
 
     document.getElementById("mobileNumber").value =
         ticket.mobile || "";
@@ -2486,6 +2555,9 @@ browserType:
 
     payment:
         String(ticket.payment || ""),
+
+    altPayment:
+    String(ticket.altPayment || ""),
 
     mobile:
         String(ticket.mobile || ""),
@@ -2786,6 +2858,11 @@ console.log("[QUOTA 2] ticket =", ticket);
         payment:
             String(
                 ticket.payment || ""
+            ),
+
+        altPayment:
+        String( 
+              ticket.altPayment || "" 
             ),
 
         mobile:
@@ -3245,60 +3322,39 @@ function removePaymentMethod(index) {
 
 
 function renderPayments() {
-
-    const listEl =
-        document.getElementById(
-            "payments-list"
-        );
-
+    const listEl = document.getElementById("payments-list");
 
     if (listEl) {
-
-        listEl.innerHTML =
-            paymentMethods.map(
-                (p, idx) => `
-
-                <div class="bg-slate-50 p-2 rounded border border-slate-200 flex justify-between items-center text-white">
-
-                    <span>
-                        💳 ${escapeHtml(p)}
-                    </span>
-
-                    <button
-                        onclick="removePaymentMethod(${idx})"
-                        class="bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded font-semibold text-xs">
-
-                        Delete
-
-                    </button>
-
-                </div>
-
-            `
-            ).join("");
+        listEl.innerHTML = paymentMethods.map((p, idx) => `
+            <div class="bg-slate-50 p-2 rounded border border-slate-200 flex justify-between items-center text-white">
+                <span>💳 ${escapeHtml(p)}</span>
+                <button
+                    onclick="removePaymentMethod(${idx})"
+                    class="bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded font-semibold text-xs">
+                    Delete
+                </button>
+            </div>
+        `).join("");
     }
 
-
-    const dropEl =
-        document.getElementById(
-            "inp-pay"
-        );
-
-
+    const dropEl = document.getElementById("inp-pay");
     if (dropEl) {
+        const currentPay = dropEl.value;
+        dropEl.innerHTML = paymentMethods.map(p => `
+            <option value="${escapeAttribute(p)}">${escapeHtml(p)}</option>
+        `).join("");
+        if (currentPay) dropEl.value = currentPay;
+    }
 
-        dropEl.innerHTML =
-            paymentMethods.map(
-                p => `
-
-                <option value="${escapeAttribute(p)}">
-
-                    ${escapeHtml(p)}
-
-                </option>
-
-            `
-            ).join("");
+    const altDropEl = document.getElementById("inp-alt-pay");
+    if (altDropEl) {
+        const currentAlt = altDropEl.value;
+        altDropEl.innerHTML =
+            `<option value="">Alternative Payment</option>` +
+            paymentMethods.map(p => `
+                <option value="${escapeAttribute(p)}">${escapeHtml(p)}</option>
+            `).join("");
+        if (currentAlt) altDropEl.value = currentAlt;
     }
 }
 

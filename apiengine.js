@@ -515,11 +515,6 @@ async checkPreLoginAvailabilityFromUI(bookingData) {
 
         console.log('[PRE-LOGIN AVL] HTTP Status:', result?.status);
 
-        console.log(
-    '[PRE-LOGIN AVL] Response Body:',
-    result?.body?.slice(0, 1500)
-);
-
         if (result && result.status === 200 && result.body && !result.body.trim().startsWith('<')) {
             const parsed = JSON.parse(result.body);
             const totalFare = parsed.totalFare || parsed.baseFare || '';
@@ -2036,6 +2031,12 @@ result = await this.page.evaluate(script);
             bookingData.paymentMethod ||
             ''
         ).trim().toUpperCase(),
+        altPayment: String(
+         bookingData.altPayment ||
+         bookingData.alternativePayment ||
+         ''
+        ).trim().toUpperCase(),
+
         confirmedOnly: Boolean(
             bookingData.confirmedOnly ??
             bookingData.bookOnlyIfCnf ??
@@ -4229,35 +4230,128 @@ for (;;) {
             }
 
             var providerElement = null;
-            var providerDeadline = Date.now() + 180000;
-            while (Date.now() < providerDeadline) {
-                var providerElements = Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type'));
-                function isUsableProviderElement(el) {
-                    if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
-                    return String(el.getAttribute('aria-disabled') || '').trim().toLowerCase() !== 'true';
-                }
+            var activePayment = selectedPayment;
+            var activeProviderName = providerName;
+            var activeWeb4PaymentAlt = web4PaymentAlt;
 
+            var selectedAltPayment = String(
+                payload.altPayment || payload.alternativePayment || ''
+            ).trim().toUpperCase();
+
+            var altIsPaytm = selectedAltPayment.indexOf('PAYTM') !== -1;
+            var altIsPhonePe = selectedAltPayment.indexOf('PHONEPE') !== -1;
+            var altIsRazorpay = selectedAltPayment.indexOf('RAZORPAY') !== -1;
+            var hasValidAlt = Boolean(
+                selectedAltPayment &&
+                selectedAltPayment !== selectedPayment &&
+                (altIsPaytm || altIsPhonePe || altIsRazorpay)
+            );
+            var altProviderName = altIsPaytm ? 'PAYTM' : altIsPhonePe ? 'PHONEPE' : altIsRazorpay ? 'RAZORPAY' : '';
+            var altWeb4Name = altIsPaytm ? 'Paytm' : altIsPhonePe ? 'PhonePe' : altIsRazorpay ? 'Razorpay' : '';
+
+            function isUsableProviderElement(el) {
+                if (!el || !el.isConnected || el.disabled === true) return false;
+                if (String(el.getAttribute('aria-disabled') || '').trim().toLowerCase() === 'true') return false;
+                var style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+                var rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            }
+
+            function findProviderOnScreen(targetProvName, targetWeb4Name) {
+                if (!targetProvName) return null;
                 if (isFirefoxWEB4Payment) {
-                    providerElement = Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
-                        if (!btn || !btn.isConnected || btn.offsetParent === null || btn.disabled === true) return false;
-                        return String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === web4PaymentAlt.toUpperCase();
+                    return Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
+                        if (!isUsableProviderElement(btn)) return false;
+                        return String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === targetWeb4Name.toUpperCase();
                     }) || null;
-                } else {
-                    providerElement = providerElements.find(function(el) {
-                        if (!isUsableProviderElement(el)) return false;
-                        return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase() === providerName;
-                    }) || providerElements.find(function(el) {
-                        if (!isUsableProviderElement(el)) return false;
-                        var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                        return txt.indexOf(providerName) !== -1 && txt.length <= 80;
+                }
+                var els = Array.from(
+                    document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type, button, a, label, span, div')
+                );
+                var exact = els.find(function(el) {
+                    if (!isUsableProviderElement(el)) return false;
+                    var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                    return txt === targetProvName;
+                });
+                if (exact) {
+                    return exact.closest('button, a, .border-all.link, .col-pad a, .col-pad button, [role="button"]') || exact;
+                }
+                var partial = els.find(function(el) {
+                    if (!isUsableProviderElement(el)) return false;
+                    var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                    return txt.indexOf(targetProvName) !== -1 && txt.length <= 100;
+                });
+                if (!partial) return null;
+                return partial.closest('button, a, .border-all.link, .col-pad a, .col-pad button, [role="button"]') || partial;
+            }
+
+            function isPaymentProviderListLoaded() {
+                if (isFirefoxWEB4Payment) {
+                    return Array.from(document.querySelectorAll('button.bank-card[aria-label]')).some(function(btn) {
+                        return isUsableProviderElement(btn);
                     });
                 }
-                if (providerElement) break;
+                var hasPayAndBook = Array.from(document.querySelectorAll('button, a, [role="button"]')).some(function(button) {
+                    if (!isUsableProviderElement(button)) return false;
+                    var text = String(button.innerText || button.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                    return text.indexOf('pay & book') !== -1 || text.indexOf('make payment') !== -1;
+                });
+                var els = Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type, button, a, label, span, div'));
+                var hasAnyProviderItem = els.some(function(el) {
+                    if (!isUsableProviderElement(el)) return false;
+                    var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                    return txt.length > 0 && txt.length <= 100 && /PAYTM|PHONEPE|RAZORPAY|BHIM|UPI|QR|AMAZON|MOBIKWIK|FREECHARGE|AIRTEL|JIO|IPAY/.test(txt);
+                });
+                return hasPayAndBook || hasAnyProviderItem;
+            }
+
+            var altFallbackLogged = false;
+            var providerDeadline = Date.now() + 180000;
+            var pollCount = 0;
+            while (Date.now() < providerDeadline) {
+                pollCount++;
+
+                providerElement = findProviderOnScreen(providerName, web4PaymentAlt);
+                if (providerElement) {
+                    break;
+                }
+
+                if (hasValidAlt && (isPaymentProviderListLoaded() || pollCount >= 10)) {
+                    if (!altFallbackLogged) {
+                        altFallbackLogged = true;
+                        diagnosticLogs.push(
+                            '[ALT CHECK] Primary [' + providerName + '] not found yet. Checking alt [' + altProviderName + '] (raw altPayment="' + selectedAltPayment + '").'
+                        );
+                    }
+                    var altFound = findProviderOnScreen(altProviderName, altWeb4Name);
+                    if (altFound) {
+                        providerElement = altFound;
+                        activePayment = selectedAltPayment;
+                        activeProviderName = altProviderName;
+                        activeWeb4PaymentAlt = altWeb4Name;
+                        paymentIsPaytm = altIsPaytm;
+                        paymentIsPhonePe = altIsPhonePe;
+                        paymentIsRazorpay = altIsRazorpay;
+                        diagnosticLogs.push(
+                            'Primary payment [' + selectedPayment + '] not available; switched to alternative [' + selectedAltPayment + '].'
+                        );
+                        break;
+                    }
+                }
+
                 await new Promise(function(resolve) { setTimeout(resolve, 250); });
             }
 
             if (!providerElement) {
-                return { success: false, error: 'Side mein ' + providerName + ' option nahi mila.', logs: diagnosticLogs };
+                diagnosticLogs.push(
+                    '[ALT CHECK FAILED] primary=' + providerName +
+                    ' | hasValidAlt=' + hasValidAlt +
+                    ' | alt=' + altProviderName +
+                    ' | listLoaded=' + isPaymentProviderListLoaded() +
+                    ' | rawAlt="' + selectedAltPayment + '"'
+                );
+                return { success: false, error: 'Side mein ' + activeProviderName + ' option nahi mila.', logs: diagnosticLogs };
             }
 
             try { providerElement.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
@@ -4291,17 +4385,17 @@ for (;;) {
                         await new Promise(function(r) { setTimeout(r, 400); });
                     }
                 }
-                var wantedProvider = String(providerName || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                var retryProvider = isFirefoxWEB4Payment
-                    ? Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
-                        return btn && btn.isConnected && btn.offsetParent !== null && !btn.disabled &&
-                               String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === web4PaymentAlt.toUpperCase();
-                    })
-                    : Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type')).find(function(el) {
-                        if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
-                        var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                        return txt === wantedProvider || (wantedProvider.length > 0 && txt.includes(wantedProvider) && txt.length <= 80);
-                    });
+                var wantedProvider = String(activeProviderName || '').replace(/\s+/g, ' ').trim().toUpperCase();
+             var retryProvider = isFirefoxWEB4Payment
+                 ? Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
+                     return btn && btn.isConnected && btn.offsetParent !== null && !btn.disabled &&
+                            String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === activeWeb4PaymentAlt.toUpperCase();
+                 })
+                 : Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type')).find(function(el) {
+                     if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
+                     var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                     return txt === wantedProvider || (wantedProvider.length > 0 && txt.includes(wantedProvider) && txt.length <= 80);
+                 });
                 if (!retryProvider) return false;
                 retryProvider.click();
                 await new Promise(function(r) { setTimeout(r, 500); });
@@ -4395,7 +4489,7 @@ for (;;) {
                 if (payBookSuccess) {
                     return {
                         success: true,
-                        paymentMethod: selectedPayment,
+                        paymentMethod: activePayment,
                         totalFare: payload.realFare,
                         logs: diagnosticLogs,
                         message: 'Pay & Book clicked successfully.'
@@ -4471,7 +4565,7 @@ for (;;) {
 
     try {
         result = await this.page.evaluate(script);
-    } catch (automationEvalError) {
+   } catch (automationEvalError) {
         const errorMessage = String(automationEvalError?.message || automationEvalError);
         const navigationContextLost =
             /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Browsing context has been discarded|Document was unloaded|NS_BINDING_ABORTED/i
@@ -4480,22 +4574,30 @@ for (;;) {
 
         this.sendBookingStatus('VERIFYING PAYMENT PAGE...', 'Payment page load hone ka wait ho raha hai...', 75);
         let paymentPageState = null;
-        const expectedPayment = String(bookingData.payment || bookingData.paymentType || bookingData.paymentMethod || '').trim().toUpperCase();
-        if (!expectedPayment) throw new Error('Navigation recovery mein payment method nahi mila.');
+
+        const primaryExpectedPayment = String(
+            bookingData.payment || bookingData.paymentType || bookingData.paymentMethod || ''
+        ).trim().toUpperCase();
+        const altExpectedPayment = String(
+            bookingData.altPayment || bookingData.alternativePayment || ''
+        ).trim().toUpperCase();
+
+        let activeExpectedPayment = primaryExpectedPayment || altExpectedPayment;
+        if (!activeExpectedPayment) throw new Error('Navigation recovery mein payment method nahi mila.');
 
         let razorpayShowQrClicked = false;
         const paymentVerificationDeadline = Date.now() + (5 * 60 * 1000);
         for (let i = 0; Date.now() < paymentVerificationDeadline; i++) {
             if (!this.page || this.page.isClosed()) break;
             try {
-                if (!expectedPayment.startsWith('RAZORPAY')) {
+                if (!activeExpectedPayment.startsWith('RAZORPAY')) {
                     await this.page.waitForFunction(
                         () => document.readyState === 'interactive' || document.readyState === 'complete',
                         { timeout: 3000 }
                     );
                 }
 
-                if (expectedPayment.startsWith('RAZORPAY') && !razorpayShowQrClicked) {
+                if (activeExpectedPayment.startsWith('RAZORPAY') && !razorpayShowQrClicked) {
                     const browserPages = await this.page.browser().pages();
                     for (const candidatePage of browserPages) {
                         if (candidatePage.isClosed() || !candidatePage.url().includes('razorpay.com')) continue;
@@ -4541,7 +4643,7 @@ for (;;) {
                     }
                 }
 
-                if (expectedPayment.startsWith('RAZORPAY')) {
+                if (activeExpectedPayment.startsWith('RAZORPAY')) {
                     const browserPages = await this.page.browser().pages();
                     for (const candidatePage of browserPages) {
                         if (candidatePage.isClosed() || !candidatePage.url().startsWith('https://checkout-hosted.razorpay.com/orders/')) continue;
@@ -4616,12 +4718,21 @@ for (;;) {
                         qrType,
                         providerUrlVerified: phonePeUrlVerified
                     };
-                }, expectedPayment);
+                }, activeExpectedPayment);
 
                 const hasIrctcError = /high load|unable to process|please retry/i.test(state.text);
-                if (state.ready !== 'loading' && !hasIrctcError && state.actualQrReady && (!expectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)) {
+                if (state.ready !== 'loading' && !hasIrctcError && state.actualQrReady && (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)) {
                     paymentPageState = state;
                     break;
+                }
+
+                // Agar kuch waits ke baad primary payment ka QR nahi aaya aur altPayment alag set hai, to activeExpectedPayment switch karein
+                if (
+                    i === 25 &&
+                    altExpectedPayment &&
+                    altExpectedPayment !== activeExpectedPayment
+                ) {
+                    activeExpectedPayment = altExpectedPayment;
                 }
             } catch (_) {}
             await new Promise(resolve => setTimeout(resolve, 200));
@@ -4633,7 +4744,7 @@ for (;;) {
 
         result = {
             success: true,
-            paymentMethod: expectedPayment,
+            paymentMethod: activeExpectedPayment,
             totalFare: backendRealFare,
             logs: ['Navigation detect hui.', 'Actual provider QR verify hua: ' + paymentPageState.qrType],
             message: 'Actual payment QR verified after navigation.'
@@ -4654,6 +4765,7 @@ for (;;) {
     return {
         status: 200,
         success: true,
+        paymentMethod: result.paymentMethod || null,
         totalFare: result.totalFare || backendRealFare,
         message: result.message
     };
@@ -4680,7 +4792,7 @@ logBookingResponse(stage, responseData, httpStatus = null) {
             hasPnr: Boolean(data.pnr || data.PNR || data.reservationId),
             timestamp: new Date().toISOString()
         };
-        console.log('[BOOKING RESPONSE SUMMARY]', JSON.stringify(summary));
+
         // Mini window / UI status update yahan se hata diya gaya hai
         return summary;
     }
@@ -5009,9 +5121,12 @@ if (
 }
 console.log('[QR] Waiting for payment page to load...');
 var paymentValue = String(
+    stepResult?.paymentMethod ||
     bookingData.payment ||
     bookingData.paymentType ||
     bookingData.paymentMethod ||
+    bookingData.altPayment ||
+    bookingData.alternativePayment ||
     ''
 ).trim().toUpperCase();
 var qrSelector = null;
@@ -5510,9 +5625,12 @@ try {
 let remainingTime = null;
 try {
     const paymentValue = String(
+        stepResult?.paymentMethod ||
         bookingData.payment ||
         bookingData.paymentType ||
         bookingData.paymentMethod ||
+        bookingData.altPayment ||
+        bookingData.alternativePayment ||
         ''
     ).trim().toUpperCase();
     if (paymentValue.startsWith('RAZORPAY')) {

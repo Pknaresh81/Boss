@@ -1420,6 +1420,13 @@ if (title) {
                     currentTicket.payment =
                         event.target.value;
 
+                        if (
+                        currentTicket.altPayment &&
+                        currentTicket.altPayment === currentTicket.payment
+                    ) {
+                        currentTicket.altPayment = "";
+                    }
+
 
                     console.log(
                         "[MINI WINDOW] Payment selected:",
@@ -1679,6 +1686,12 @@ payment:
         currentTicket.payment || ""
     ),
 
+    altPayment:
+    String(
+        currentTicket.altPayment ||
+        currentTicket.alternativePayment ||
+        ""
+    ),
 
     mobile:
         String(
