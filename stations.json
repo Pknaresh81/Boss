@@ -15413,7 +15413,7 @@
   {
     "code": "BRGY",
     "name": "VADODARA D CABIN",
-    "state": "",
+    "state": "Gujarat",
     "zone": "",
     "address": "",
     "coordinates": {
@@ -15422,8 +15422,8 @@
     }
   },
   {
-    "code": "CSTM",
-    "name": "MUMBAI CST",
+    "code": "CSMT",
+    "name": "C Shivaji Mah T",
     "state": "Maharashtra",
     "zone": "CR",
     "address": "Mumbai, Maharashtra",

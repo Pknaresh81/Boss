@@ -2603,9 +2603,6 @@ result = await this.page.evaluate(script);
                             var syncedNow = getSyncedDate();
                             var targetDate = new Date(syncedNow.getTime());
                             targetDate.setHours(tatkalHour, tatkalMinute, tatkalSecond, tatkalExtraMs);
-                            if (targetDate.getTime() <= syncedNow.getTime() - 1000) {
-                                targetDate.setDate(targetDate.getDate() + 1);
-                            }
                             return targetDate.getTime();
                         }
 

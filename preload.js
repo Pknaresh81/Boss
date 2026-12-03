@@ -271,14 +271,19 @@ sendWLDecision: (windowId, decision) => {
                 'search-route-trains',
                 data
             ),
-            
-            
-            irctcDevAvailability: (data) =>
-    ipcRenderer.invoke(
-        'irctcdev-availability',
-        data
-    ),
 
+        irctcDevAvailability: (data) =>
+            ipcRenderer.invoke(
+                'irctcdev-availability',
+                data
+            ),
+
+        getTrainSchedule: (payload) =>
+            ipcRenderer.invoke(
+                'get-train-schedule',
+                payload
+            ),
+            
             // ==========================================
             // SECURE API KEY MANAGEMENT
             // ==========================================

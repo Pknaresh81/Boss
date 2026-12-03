@@ -4445,9 +4445,10 @@ closeLicenseBtn.addEventListener(
     setup(toInput);
 })();
 </script>
+
 <!-- ROUTE TRAINS & AVAILABILITY POPUP MODAL -->
 <div id="route-trains-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 10000; align-items: center; justify-content: center;">
-    <div style="background: #0d1b2f; border: 1px solid #38bdf8; border-radius: 10px; padding: 15px; width: 700px; max-width: 95%; color: #e8f3ff; font-family: sans-serif;">
+    <div style="background: #0d1b2f; border: 1px solid #38bdf8; border-radius: 10px; padding: 15px; width: 920px; max-width: 97%; color: #e8f3ff; font-family: sans-serif;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
             <h3 style="font-size: 13px; font-weight: bold; color: #38bdf8;">Route Trains & 7-Day Availability</h3>
             <button onclick="document.getElementById('route-trains-modal').style.display='none'" style="background: none; border: none; color: #fff; font-size: 16px; cursor: pointer;">✕</button>
@@ -4467,8 +4468,8 @@ async function openRouteTrainsPopup() {
     const modal = document.getElementById('route-trains-modal');
     const container = document.getElementById('route-trains-results-container');
 
-    const fromStation = document.getElementById('inp-from').value.trim();
-    const toStation = document.getElementById('inp-to').value.trim();
+    const fromStation = document.getElementById('inp-from').value.trim().toUpperCase();
+    const toStation = document.getElementById('inp-to').value.trim().toUpperCase();
     const journeyDate = document.getElementById('bookingDate').value.replace(/-/g, '');
 
     if (!fromStation || !toStation || !journeyDate) {
@@ -4478,6 +4479,7 @@ async function openRouteTrainsPopup() {
 
     let selectedQuota = 'GN';
     let trains = [];
+    const scheduleCache = new Map();
 
     modal.style.display = 'flex';
 
@@ -4507,6 +4509,147 @@ async function openRouteTrainsPopup() {
     const trainList = document.getElementById('IRCTC-train-list');
     const quotaButtons = document.getElementById('IRCTC-quota-buttons');
 
+    async function fetchTrainScheduleCached(trainNumber) {
+        const key = String(trainNumber || '').trim();
+        if (!key) return [];
+        if (scheduleCache.has(key)) return scheduleCache.get(key);
+
+        if (!window.electronAPI || typeof window.electronAPI.getTrainSchedule !== 'function') {
+            throw new Error('getTrainSchedule IPC handler available nahi hai.');
+        }
+
+        const res = await window.electronAPI.getTrainSchedule({ trainNumber: key });
+        if (!res || !res.success || !Array.isArray(res.stations)) {
+            throw new Error(res?.error || 'Train route/schedule data nahi mila.');
+        }
+
+        scheduleCache.set(key, res.stations);
+        return res.stations;
+    }
+
+    function bindRouteScheduleButtons() {
+        trainList.querySelectorAll('.train-route-btn').forEach(btn => {
+            btn.onclick = async () => {
+                const trainNo = btn.getAttribute('data-train');
+                const idx = btn.getAttribute('data-idx');
+                const box = document.getElementById(`route-schedule-box-${idx}`);
+                if (!box) return;
+
+                if (box.dataset.loaded === '1') {
+                    box.style.display = box.style.display === 'none' ? 'block' : 'none';
+                    return;
+                }
+
+                box.style.display = 'block';
+                box.innerHTML = `<div style="color:#fbbf24;padding:6px;">Train ${escapeHtml(trainNo)} ke sabhi stations & time load ho rahe hain...</div>`;
+
+                try {
+                    const stops = await fetchTrainScheduleCached(trainNo);
+                    if (!stops.length) {
+                        box.innerHTML = `<div style="color:#ef4444;padding:6px;">Koi station stop nahi mila.</div>`;
+                        return;
+                    }
+
+                    box.dataset.loaded = '1';
+                    box.innerHTML = `
+                        <div style="max-height:210px;overflow-y:auto;border:1px solid #334155;border-radius:6px;background:#07111f;padding:6px;margin-top:6px;">
+                            <table style="width:100%;border-collapse:collapse;font-size:11px;color:#e8f3ff;text-align:left;">
+                                <thead>
+                                    <tr style="border-bottom:1px solid #334155;color:#38bdf8;">
+                                        <th style="padding:4px;">#</th>
+                                        <th style="padding:4px;">STATION</th>
+                                        <th style="padding:4px;">ARR</th>
+                                        <th style="padding:4px;">DEP</th>
+                                        <th style="padding:4px;">DAY</th>
+                                        <th style="padding:4px;">ACTION</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${stops.map((st, sIdx) => `
+                                        <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                                            <td style="padding:4px;">${sIdx + 1}</td>
+                                            <td style="padding:4px;"><b>${escapeHtml(st.stationCode)}</b>${st.stationName ? ' - ' + escapeHtml(st.stationName) : ''}</td>
+                                            <td style="padding:4px;">${escapeHtml(st.arrivalTime || '--')}</td>
+                                            <td style="padding:4px;">${escapeHtml(st.departureTime || '--')}</td>
+                                            <td style="padding:4px;">${escapeHtml(String(st.dayCount || '1'))}</td>
+                                            <td style="padding:4px;">
+                                                <button type="button" class="set-route-from-btn" data-code="${escapeHtml(st.stationCode)}"
+                                                    style="background:#0284c7;color:#fff;border:none;border-radius:4px;padding:2px 6px;font-size:10px;cursor:pointer;">
+                                                    Set From
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
+
+                    box.querySelectorAll('.set-route-from-btn').forEach(setBtn => {
+                        setBtn.onclick = () => {
+                            const code = String(setBtn.getAttribute('data-code') || '').trim().toUpperCase();
+                            const fromInp = document.getElementById('inp-from');
+                            if (fromInp && code) {
+                                fromInp.value = code;
+                                fromInp.dispatchEvent(new Event('input', { bubbles: true }));
+                                fromInp.dispatchEvent(new Event('change', { bubbles: true }));
+                                modal.style.display = 'none';
+                            }
+                        };
+                    });
+                } catch (err) {
+                    box.innerHTML = `<div style="color:#ef4444;padding:6px;">Schedule Error: ${escapeHtml(err.message)}</div>`;
+                }
+            };
+        });
+    }
+
+    async function findPtStationSuggestions(trainNumber, currentFrom, destStation, jDate, travelClass) {
+        const suggestions = [];
+        const checked = new Set([String(currentFrom || '').trim().toUpperCase()]);
+        const destUpper = String(destStation || '').trim().toUpperCase();
+
+        const stops = await fetchTrainScheduleCached(trainNumber);
+        const candidates = stops
+            .map(s => String(s.stationCode || '').trim().toUpperCase())
+            .filter(code => code && code !== destUpper && !checked.has(code))
+            .slice(0, 8);
+
+        for (const stnCode of candidates) {
+            checked.add(stnCode);
+            try {
+                const res = await window.electronAPI.irctcDevAvailability({
+                    trainNumber,
+                    fromStation: stnCode,
+                    toStation: destUpper,
+                    journeyDate: jDate,
+                    travelClass,
+                    quota: 'PT'
+                });
+                if (!res || !res.success) continue;
+
+                const clsItem = res.data?.classes?.find(c => c.class_code === travelClass) || res.data?.classes?.[0];
+                const statusText = String(clsItem?.availability_text || clsItem?.status || '').trim().toUpperCase();
+                const availCount = Number(clsItem?.available_count ?? 0);
+
+                const isPtOk =
+                    (statusText.includes('AVAILABLE') || statusText.startsWith('AVL') || availCount > 0) &&
+                    !statusText.includes('NOT AVAILABLE') &&
+                    !statusText.includes('REGRET');
+
+                if (isPtOk) {
+                    suggestions.push({
+                        stationCode: stnCode,
+                        status: clsItem?.availability_text || clsItem?.status || 'AVAILABLE',
+                        fare: clsItem?.total_fare ?? clsItem?.fare ?? '--'
+                    });
+                }
+            } catch (_) {}
+        }
+
+        return suggestions;
+    }
+
     try {
         const response = await window.electronAPI.searchRouteTrains({
             fromStation,
@@ -4529,13 +4672,14 @@ async function openRouteTrainsPopup() {
         function renderTrains() {
             trainList.innerHTML = `
                 <div style="overflow-x:auto;">
-                    <table style="width:100%;border-collapse:collapse;text-align:left;min-width:650px;">
+                    <table style="width:100%;border-collapse:collapse;text-align:left;min-width:100%;">
                         <thead>
                             <tr style="color:#38bdf8;border-bottom:1px solid #38bdf8;">
                                 <th style="padding:9px;">TRAIN</th>
                                 <th style="padding:9px;">DEPARTURE</th>
                                 <th style="padding:9px;">ARRIVAL</th>
                                 <th style="padding:9px;">CLASSES / AVAILABILITY</th>
+                                <th style="padding:9px;">ROUTE</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -4567,6 +4711,26 @@ async function openRouteTrainsPopup() {
                                         <div id="irctc-dev-result-${i}"
                                             style="margin-top:9px;font-size:13px;color:#cbd5e1;">
                                         </div>
+
+                                        <div id="pt-suggestions-${i}"
+                                            style="margin-top:6px;font-size:11px;">
+                                        </div>
+
+                                        <div id="route-schedule-box-${i}"
+                                            style="display:none;">
+                                        </div>
+                                    </td>
+
+                                    <td style="padding:10px;vertical-align:top;">
+                                        <button type="button"
+                                            class="train-route-btn"
+                                            data-train="${t.trainNumber}"
+                                            data-idx="${i}"
+                                            style="padding:6px 10px;border:1px solid #38bdf8;
+                                            border-radius:6px;background:#0f172a;color:#38bdf8;
+                                            font-weight:bold;cursor:pointer;white-space:nowrap;">
+                                            📍 Route
+                                        </button>
                                     </td>
                                 </tr>
                             `).join('')}
@@ -4574,6 +4738,7 @@ async function openRouteTrainsPopup() {
                     </table>
                 </div>
             `;
+            bindRouteScheduleButtons();
         }
 
         renderTrains();
@@ -4610,9 +4775,14 @@ async function openRouteTrainsPopup() {
             const resultBox = document.getElementById(
                 `irctc-dev-result-${trainIndex}`
             );
+            const ptBox = document.getElementById(
+                `pt-suggestions-${trainIndex}`
+            );
 
             button.disabled = true;
             button.style.opacity = '0.5';
+
+            if (ptBox) ptBox.innerHTML = '';
 
             resultBox.style.color = '#38bdf8';
             resultBox.textContent =
@@ -4642,23 +4812,112 @@ async function openRouteTrainsPopup() {
 
                 resultBox.style.color = '#22c55e';
                 resultBox.innerHTML = `
-                    <div style="background:rgba(34,197,94,.10);border:1px solid #16a34a;
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:rgba(34,197,94,.10);border:1px solid #16a34a;
                     border-radius:8px;padding:9px;margin-top:5px;">
-                        <b>${travelClass} | ${selectedQuota}</b><br>
-                        <span style="font-size:14px;">
-                            Status: <b>${cls.availability_text || cls.status || '--'}</b>
-                        </span><br>
-                        Available: ${cls.available_count ?? '--'}
-                        &nbsp; | &nbsp;
-                        RAC: ${cls.rac_count ?? '--'}
-                        &nbsp; | &nbsp;
-                        WL: ${cls.waitlist_count ?? '--'}
-                        <br>
-                        <b style="font-size:15px;">Fare: ₹${cls.total_fare ?? cls.fare ?? '--'}</b>
-                        <br>
-                        <small>Updated: ${cls.last_updated_at || 'Time unavailable'}</small>
+                        <div>
+                            <b>${travelClass} | ${selectedQuota}</b><br>
+                            <span style="font-size:14px;">
+                                Status: <b>${cls.availability_text || cls.status || '--'}</b>
+                            </span><br>
+                            Available: ${cls.available_count ?? '--'}
+                            &nbsp; | &nbsp;
+                            RAC: ${cls.rac_count ?? '--'}
+                            &nbsp; | &nbsp;
+                            WL: ${cls.waitlist_count ?? '--'}
+                            <br>
+                            <b style="font-size:15px;">Fare: ₹${cls.total_fare ?? cls.fare ?? '--'}</b>
+                            <br>
+                            <small>Updated: ${cls.last_updated_at || 'Time unavailable'}</small>
+                        </div>
+
+                        <button type="button"
+                            class="select-train-option-btn"
+                            data-train="${escapeHtml(train.trainNumber)}"
+                            data-class="${escapeHtml(travelClass)}"
+                            data-quota="${escapeHtml(selectedQuota)}"
+                            style="background:#16a34a;color:#ffffff;border:none;border-radius:6px;padding:7px 14px;font-size:11px;font-weight:bold;cursor:pointer;flex-shrink:0;">
+                            Select
+                        </button>
                     </div>
                 `;
+
+                const selectBtn = resultBox.querySelector('.select-train-option-btn');
+                if (selectBtn) {
+                    selectBtn.onclick = () => {
+                        const trainInp = document.getElementById('inp-train');
+                        const classSel = document.getElementById('inp-class');
+                        const quotaSel = document.getElementById('inp-quota');
+
+                        if (trainInp) {
+                            trainInp.value = String(selectBtn.getAttribute('data-train') || '').trim();
+                            trainInp.dispatchEvent(new Event('input', { bubbles: true }));
+                            trainInp.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+
+                        if (classSel) {
+                            classSel.value = String(selectBtn.getAttribute('data-class') || '').trim().toUpperCase();
+                            classSel.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+
+                        if (quotaSel) {
+                            quotaSel.value = String(selectBtn.getAttribute('data-quota') || '').trim().toUpperCase();
+                            quotaSel.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+
+                        modal.style.display = 'none';
+                    };
+                }
+
+                const statusUpper = String(cls.availability_text || cls.status || '').trim().toUpperCase();
+                const availNum = Number(cls.available_count ?? 0);
+                const ptAvailableHere =
+                    (statusUpper.includes('AVAILABLE') || statusUpper.startsWith('AVL') || availNum > 0) &&
+                    !statusUpper.includes('NOT AVAILABLE') &&
+                    !statusUpper.includes('REGRET');
+
+                if (selectedQuota === 'PT' && !ptAvailableHere && ptBox) {
+                    ptBox.innerHTML = `<span style="color:#fbbf24;">${escapeHtml(fromStation)} se PT nahi lag raha. Route ke baaki stations check ho rahe hain...</span>`;
+                    try {
+                        const ptList = await findPtStationSuggestions(
+                            train.trainNumber,
+                            fromStation,
+                            toStation,
+                            journeyDate,
+                            travelClass
+                        );
+                        if (ptList.length > 0) {
+                            ptBox.innerHTML = `
+                                <div style="background:rgba(56,189,248,0.10);border:1px solid #38bdf8;border-radius:6px;padding:7px;">
+                                    <b style="color:#38bdf8;">PT Lagane Wale Station Suggestions:</b>
+                                    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">
+                                        ${ptList.map(item => `
+                                            <button type="button" class="apply-pt-station-btn" data-code="${escapeHtml(item.stationCode)}"
+                                                style="background:#0284c7;color:#fff;border:none;border-radius:4px;padding:4px 8px;font-size:10px;font-weight:bold;cursor:pointer;">
+                                                ${escapeHtml(item.stationCode)} (${escapeHtml(item.status)} | ₹${escapeHtml(String(item.fare))})
+                                            </button>
+                                        `).join('')}
+                                    </div>
+                                </div>
+                            `;
+                            ptBox.querySelectorAll('.apply-pt-station-btn').forEach(ptBtn => {
+                                ptBtn.onclick = () => {
+                                    const code = String(ptBtn.getAttribute('data-code') || '').trim().toUpperCase();
+                                    const fromInp = document.getElementById('inp-from');
+                                    if (fromInp && code) {
+                                        fromInp.value = code;
+                                        fromInp.dispatchEvent(new Event('input', { bubbles: true }));
+                                        fromInp.dispatchEvent(new Event('change', { bubbles: true }));
+                                        modal.style.display = 'none';
+                                    }
+                                };
+                            });
+                        } else {
+                            ptBox.innerHTML = `<span style="color:#94a3b8;">Checked route stations par abhi PT available nahi mila.</span>`;
+                        }
+                    } catch (ptErr) {
+                        ptBox.innerHTML = `<span style="color:#f87171;">PT check error: ${escapeHtml(ptErr.message)}</span>`;
+                    }
+                }
 
             } catch (error) {
                 resultBox.style.color = '#ef4444';

@@ -573,6 +573,170 @@ ipcMain.handle('irctcdev-availability', async (event, data) => {
     }
 });
 
+// ==========================================
+// IRCTC.DEV - TRAIN ROUTE / SCHEDULE
+// ==========================================
+ipcMain.handle('get-train-schedule', async (event, payload = {}) => {
+    try {
+        const trainNumber = String(payload?.trainNumber || '').trim();
+        if (!/^\d{4,6}$/.test(trainNumber)) {
+            return {
+                success: false,
+                error: 'Valid train number nahi mila.'
+            };
+        }
+
+        const savedKeys = apiKeyStore.getApiKeys();
+        const apiKey = String(savedKeys?.irctcDev || '').trim();
+
+        if (!apiKey) {
+            return {
+                success: false,
+                error: 'IRCTC.dev API key nahi mili. Tokens tab mein key save karein.'
+            };
+        }
+
+        const headers = {
+            'x-api-key': apiKey,
+            'accept': 'application/json'
+        };
+
+        // Agar aapke api.irctc.dev plan mein exact schedule path alag hai (jaise /schedule ya /route),
+        // to candidate paths mein apne exact path ko upar rakhein.
+        const candidatePaths = [
+            `https://api.irctc.dev/api/v1/trains/${encodeURIComponent(trainNumber)}/schedule`,
+            `https://api.irctc.dev/api/v1/trains/${encodeURIComponent(trainNumber)}/route`,
+            `https://api.irctc.dev/api/v1/trains/${encodeURIComponent(trainNumber)}`
+        ];
+
+        let raw = null;
+        let lastErrMsg = 'Schedule API response nahi mila.';
+
+        for (const url of candidatePaths) {
+            try {
+                const res = await axios.get(url, { headers, timeout: 30000 });
+                if (res && res.data && res.data.success !== false) {
+                    raw = res.data;
+                    break;
+                }
+                lastErrMsg = res?.data?.error || res?.data?.message || lastErrMsg;
+            } catch (err) {
+                lastErrMsg =
+                    err?.response?.data?.error ||
+                    err?.response?.data?.message ||
+                    err?.message ||
+                    lastErrMsg;
+            }
+        }
+
+        if (!raw) {
+            return {
+                success: false,
+                error: lastErrMsg
+            };
+        }
+
+        const rawStops = Array.isArray(raw)
+            ? raw
+            : (
+                raw.schedule ||
+                raw.route ||
+                raw.stations ||
+                raw.stops ||
+                raw.data?.schedule ||
+                raw.data?.route ||
+                raw.data?.stations ||
+                []
+            );
+
+        function pickTimeVal(obj, keys) {
+            if (!obj || typeof obj !== 'object') return '--';
+            for (const k of keys) {
+                const v = obj[k];
+                if (typeof v === 'string' && v.trim()) return v.trim();
+                if (v && typeof v === 'object') {
+                    const nested = v.time || v.value || v.scheduled || v.actual || '';
+                    if (typeof nested === 'string' && nested.trim()) return nested.trim();
+                }
+            }
+            return '--';
+        }
+
+        const stations = (Array.isArray(rawStops) ? rawStops : [])
+            .map((stop) => ({
+                stationCode: String(
+                    stop.stationCode ||
+                    stop.station_code ||
+                    stop.code ||
+                    stop.stnCode ||
+                    stop.station ||
+                    ''
+                ).trim().toUpperCase(),
+                stationName: String(
+                    stop.stationName ||
+                    stop.station_name ||
+                    stop.name ||
+                    stop.stnName ||
+                    ''
+                ).trim(),
+                arrivalTime: pickTimeVal(stop, [
+                    'arrivalTime',
+                    'arrival_time',
+                    'arrTime',
+                    'arr_time',
+                    'arr',
+                    'eta',
+                    'schArr',
+                    'scheduledArrival',
+                    'arrival'
+                ]),
+                departureTime: pickTimeVal(stop, [
+                    'departureTime',
+                    'departure_time',
+                    'depTime',
+                    'dep_time',
+                    'dep',
+                    'etd',
+                    'schDep',
+                    'scheduledDeparture',
+                    'departure'
+                ]),
+                dayCount: String(
+                    stop.dayCount ||
+                    stop.day_count ||
+                    stop.day ||
+                    stop.dayNo ||
+                    '1'
+                ).trim()
+            }))
+            .filter((st) => Boolean(st.stationCode));
+
+        if (!stations.length) {
+            return {
+                success: false,
+                error: 'Train route stations empty aaye.'
+            };
+        }
+
+        return {
+            success: true,
+            stations
+        };
+    } catch (error) {
+        console.error(
+            '[IRCTC.DEV SCHEDULE ERROR]',
+            error?.response?.data || error?.message || error
+        );
+        return {
+            success: false,
+            error:
+                error?.response?.data?.error ||
+                error?.response?.data?.message ||
+                error?.message ||
+                'Train schedule fetch failed.'
+        };
+    }
+});
 
 ipcMain.handle(
     'open-mini-automation-window',
