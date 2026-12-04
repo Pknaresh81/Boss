@@ -3162,12 +3162,18 @@ if (isFirefoxWEB4DateFlow) {
                     }
                 }
             }
+
+            if (web4ReachedPassenger) {
+                await liveProgress('PASSENGER PAGE', 'FILLING PASSENGER DETAILS...', 50);
+            } else {
+                await liveProgress('CLASS BOOK CLICKED', 'Class ' + wantedWeb4Class + ' ka Book button click ho gaya.', 38);
+            }
             
             journeyDateSelected = true;
             bookNowClicked = true;
             web4ActionDone = true;
             diagnosticLogs.push('WEB4: Train [' + targetTrainId + '] | Class [' + wantedWeb4Class + '] Book clicked -> ' + bLabel);
-            await liveProgress('CLASS BOOK CLICKED', 'Class ' + wantedWeb4Class + ' ka Book button click ho gaya.', 38);
+
         } else {
             journeyDateSelected = false;
             diagnosticLogs.push('WEB4: Train [' + targetTrainId + '] | Class [' + wantedWeb4Class + '] ka Book button nahi mila.');
