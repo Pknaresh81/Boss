@@ -769,7 +769,7 @@ ipcMain.handle(
     new BrowserWindow({
 
         width: 340,
-        height: 220,
+        height: 200,
 
         parent: null,
         modal: false,

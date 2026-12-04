@@ -4216,6 +4216,31 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
 
 // SECOND CONTINUE
 diagnosticLogs.push("First Continue processing complete. Searching next Continue...");
+await liveProgress('REVIEW JOURNEY', 'REVIEWING JOURNEY DETAILS...', 65);
+// =========================================================
+// REVIEW JOURNEY NO-SEAT / NOT AVAILABLE / REGRET STOP GUARD
+// =========================================================
+var reviewStopPageText = String(
+    (document.body && (document.body.innerText || document.body.textContent)) || ''
+).replace(/\s+/g, ' ');
+
+var noSeatDetectedOnReview =
+    /\bno\s+seats?\s+available\b/i.test(reviewStopPageText) ||
+    /\bnot\s+available\b/i.test(reviewStopPageText) ||
+    /\bregret\b/i.test(reviewStopPageText) ||
+    /\bno\s+seat\b/i.test(reviewStopPageText);
+
+if (noSeatDetectedOnReview) {
+    diagnosticLogs.push('STOP: Review Journey page par No seat / Not Available / Regret detect hua. Process yahin rok diya gaya.');
+    await liveProgress('NO SEAT AVAILABLE', 'No seat alailable', 0);
+    return {
+        success: false,
+        cancelled: true,
+        noSeatAvailable: true,
+        error: 'No seat alailable',
+        logs: diagnosticLogs
+    };
+}
 var continueBtn2 = null;
 var secondFindRetry = 0;
 var secondFindLimit = 60;
@@ -4230,6 +4255,13 @@ for (;;) {
     await new Promise(function(r) { setTimeout(r, 250); });
 
     var txt2 = (document.body.innerText || '').toLowerCase();
+
+    if (/\bno\s+seats?\s+available\b|\bnot\s+available\b|\bregret\b|\bno\s+seat\b/i.test(txt2)) {
+    diagnosticLogs.push('STOP: Review search ke dauran No seat / Not Available / Regret detect hua.');
+    await liveProgress('NO SEAT AVAILABLE', 'No seat alailable', 0);
+    return { success: false, cancelled: true, noSeatAvailable: true, error: 'No seat alailable', logs: diagnosticLogs };
+}
+
     var popup2 = /high load|unable to process|please retry/i.test(txt2);
     if (popup2) {
         secondFindRetry++;
@@ -4284,6 +4316,26 @@ for (;;) {
         return { success: false, error: 'Second Continue processing timeout.', logs: diagnosticLogs };
     }
     await new Promise(function(r) { setTimeout(r, 500); });
+    var liveReviewText = String(
+    (document.body && (document.body.innerText || document.body.textContent)) || ''
+).replace(/\s+/g, ' ');
+
+if (
+    /\bno\s+seats?\s+available\b/i.test(liveReviewText) ||
+    /\bnot\s+available\b/i.test(liveReviewText) ||
+    /\bregret\b/i.test(liveReviewText) ||
+    /\bno\s+seat\b/i.test(liveReviewText)
+) {
+    diagnosticLogs.push('STOP: Review page par No seat / Not Available / Regret detect hua.');
+    await liveProgress('NO SEAT AVAILABLE', 'No seat alailable', 0);
+    return {
+        success: false,
+        cancelled: true,
+        noSeatAvailable: true,
+        error: 'No seat alailable',
+        logs: diagnosticLogs
+    };
+}
 
     var txt3 = (document.body.innerText || '').toLowerCase();
     var web4SecondToastError = isWEB4SecondContinue ? getWEB4ToastError().toLowerCase() : '';
@@ -4347,7 +4399,7 @@ for (;;) {
         diagnosticLogs.push("Second Continue re-clicked (waiting for payment page).");
     }
 }
-            await liveProgress('PAYMENT', 'INITILIZE PAYMENT.....', 70);
+            await liveProgress('PAYMENT PAGE', 'INITILIZE PAYMENT.....', 70);
 
             var selectedPayment = String(payload.payment || payload.paymentType || payload.paymentMethod || '').trim().toUpperCase();
             if (!selectedPayment) {
@@ -4933,7 +4985,7 @@ for (;;) {
         };
     }
 
-    this.sendBookingStatus('QR DETECTING...', 'QR DETECTING', 78);
+    this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
     console.log('\n================ AUTOMATION LOGS ===============');
     if (result && result.logs) {
         result.logs.forEach(log => console.log('  -> ' + log));
