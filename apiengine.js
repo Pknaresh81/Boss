@@ -543,7 +543,13 @@ async typeHumanLike(page, selector, text, {
         throw new Error(`Element not found for selector: ${selector}`);
     }
 
-    await elementHandle.click();
+    await page.evaluate((sel) => {
+        const input = document.querySelector(sel);
+        if (!input) return;
+        input.scrollIntoView({ block: 'center', inline: 'center' });
+        input.focus();
+    }, selector);
+
     await elementHandle.focus();
 
     // Existing value clean aur reliable tareeke se clear karein
@@ -1026,6 +1032,35 @@ async autoLogin(username, password) {
 
     const usernameSelector = 'input[formcontrolname="userid"]';
     const passwordSelector = 'input[formcontrolname="password"]';
+
+    // STRICT GUARD: Page load khatam hone aur login form (userid + password) visible hone tak wait karo
+    await this.page.waitForFunction(() => {
+        const isVisible = (el) => {
+            if (!el || !el.isConnected) return false;
+            const st = window.getComputedStyle(el);
+            return (
+                st.display !== 'none' &&
+                st.visibility !== 'hidden' &&
+                Number(st.opacity) !== 0 &&
+                el.getClientRects().length > 0
+            );
+        };
+
+        const spinnerVisible = Array.from(
+            document.querySelectorAll(
+                '.loading, .loader, .spinner, .fa-spinner, .ngx-spinner-overlay, .ngx-spinner, .pi-spinner, mat-progress-spinner, mat-spinner, [role="progressbar"], [aria-busy="true"]'
+            )
+        ).some(isVisible);
+
+        if (spinnerVisible) return false;
+
+        const uInp = document.querySelector('input[formcontrolname="userid"]');
+        const pInp = document.querySelector('input[formcontrolname="password"]');
+        return Boolean(uInp && pInp && isVisible(uInp) && isVisible(pInp) && !uInp.disabled && !pInp.disabled);
+    }, {
+        timeout: 60000,
+        polling: 250
+    });
 
     // USERNAME - LETTER BY LETTER HUMAN-LIKE TYPING
     await this.page.waitForSelector(usernameSelector, {
@@ -2919,15 +2954,20 @@ if (isFirefoxWEB4DateFlow) {
     var web4AvlReady = false;
     var web4ActionDone = false;
 
-    var targetTrainId = String(payload.targetTrainNo || '').trim();
+   var targetTrainId = String(payload.targetTrainNo || '').trim();
     var wantedWeb4Class = String(payload.trainClass || '').trim().toUpperCase();
-    var validClasses = ['SL', '3E', '3A', '2A', '1A'];
+    var validClasses = ['SL', '3E', '3A', '2A', '1A', 'CC', 'EC', 'EA', '2S', 'FC'];
     var web4ClassFullNames = {
         'SL': 'SLEEPER',
         '3E': 'AC 3 ECONOMY',
         '3A': 'AC 3 TIER',
         '2A': 'AC 2 TIER',
-        '1A': 'AC FIRST CLASS'
+        '1A': 'AC FIRST CLASS',
+        'CC': 'AC CHAIR CAR',
+        'EC': 'EXEC. CHAIR CAR',
+        'EA': 'ANUBHUTI CLASS',
+        '2S': 'SECOND SITTING',
+        'FC': 'FIRST CLASS'
     };
 
     function getWeb4TrainContainer() {
@@ -3056,27 +3096,54 @@ if (isFirefoxWEB4DateFlow) {
         if (classTab) {
             triggerRealWeb4Click(classTab.closest('button, a, [role="button"], [role="radio"], td, label') || classTab);
             diagnosticLogs.push('WEB4: Exact class [' + wantedWeb4Class + '] clicked.');
-            await new Promise(function(r) { setTimeout(r, 400); });
+            await new Promise(function(r) { setTimeout(r, 500); });
         }
 
-        classCard = getWeb4TrainContainer();
-        var exactBookBtn = getWeb4ActionCandidates(classCard).find(function(b) {
-            var bTxt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-            var isBook = bTxt === 'BOOK NOW' || bTxt === 'BOOK' || bTxt.indexOf('BOOK NOW') === 0 || bTxt.indexOf('BOOK ') === 0;
-            if (!isBook) return false;
-
-            var node = b;
-            for (var depth = 0; depth < 6 && node && classCard.contains(node); depth++) {
-                var nTxt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                var hasWanted = wantedClassRegex.test(nTxt) || nTxt.indexOf(wantedFullName) !== -1;
-                var hasOther = otherClasses.some(function(oc) {
-                    return new RegExp('(^|[^A-Z0-9])' + oc + '([^A-Z0-9]|$)').test(nTxt);
-                });
-                if (hasWanted && !hasOther) return true;
-                node = node.parentElement;
+        var exactBookBtn = null;
+        for (var wbTry = 0; wbTry < 12; wbTry++) {
+            classCard = getWeb4TrainContainer();
+            if (!classCard) {
+                await new Promise(function(r) { setTimeout(r, 300); });
+                continue;
             }
-            return false;
-        });
+
+            var web4BookCandidates = getWeb4ActionCandidates(classCard).filter(function(b) {
+                var bTxt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                return bTxt === 'BOOK NOW' || bTxt === 'BOOK' || bTxt.indexOf('BOOK NOW') === 0 || bTxt.indexOf('BOOK ') === 0;
+            });
+
+            // Pehle exact class section ka Book button dhoondhein
+            exactBookBtn = web4BookCandidates.find(function(b) {
+                var node = b;
+                for (var depth = 0; depth < 6 && node && classCard.contains(node); depth++) {
+                    var nTxt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                    var hasWanted = wantedClassRegex.test(nTxt) || nTxt.indexOf(wantedFullName) !== -1;
+                    var hasOther = otherClasses.some(function(oc) {
+                        return new RegExp('(^|[^A-Z0-9])' + oc + '([^A-Z0-9]|$)').test(nTxt);
+                    });
+                    if (hasWanted && !hasOther) return true;
+                    node = node.parentElement;
+                }
+                return false;
+            }) || null;
+
+            // Agar exact class container filter na mile to active/visible Book button lo
+            if (!exactBookBtn && web4BookCandidates.length > 0) {
+                exactBookBtn = web4BookCandidates.find(function(b) {
+                    var wrap = b.closest('div, td, li, section, tr');
+                    var wTxt = ((wrap && (wrap.innerText || wrap.textContent)) || '').toUpperCase();
+                    return wantedClassRegex.test(wTxt) || wTxt.indexOf(wantedFullName) !== -1;
+                }) || web4BookCandidates[0];
+            }
+
+            if (exactBookBtn) break;
+
+            // Agar Book button abhi tak nahi aaya to class tab dobara click karke dekhein
+            if (classTab && wbTry % 3 === 2) {
+                triggerRealWeb4Click(classTab.closest('button, a, [role="button"], [role="radio"], td, label') || classTab);
+            }
+            await new Promise(function(r) { setTimeout(r, 300); });
+        }
 
         if (exactBookBtn) {
             var bLabel = (exactBookBtn.innerText || exactBookBtn.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -3238,34 +3305,190 @@ if (isFirefoxWEB4DateFlow) {
                                 diagnosticLogs.push("Fresh target train card not found after class selection.");
                             }
 
-                            if (targetCard && targetDay && targetMonth) {
+                           if (targetCard && targetDay && targetMonth) {
                                 var wantedDateText = (targetDay + ' ' + targetMonth).toUpperCase();
-                                var dateCandidates = Array.from(targetCard.querySelectorAll('div, td, span, button, a'));
-                                dateCandidates.sort(function(a, b) {
-                                    return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
-                                });
-                                var exactDateElement = dateCandidates.find(function(el) {
-                                    var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                    var hasDate = txt.indexOf(wantedDateText) !== -1;
-                                    var hasAvailability =
-                                        txt.indexOf('AVL') !== -1 ||
-                                        txt.indexOf('WL') !== -1 ||
-                                        txt.indexOf('AVAILABLE') !== -1 ||
-                                        txt.indexOf('RAC') !== -1;
-                                    return hasDate && hasAvailability && txt.length < 100;
+
+                                var isLoaderActiveNow = function() {
+                                    var vis = function(el) {
+                                        if (!el || !el.isConnected) return false;
+                                        var st = window.getComputedStyle(el);
+                                        return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0 && el.getClientRects().length > 0;
+                                    };
+                                    var sels = ['.ui-blockui', '.p-blockui', '.ui-widget-overlay', '.ngx-spinner-overlay', '.ngx-spinner', '.loader', '.loading', '.spinner', '.pi-spinner', 'mat-spinner', '[aria-busy="true"]'];
+                                    for (var s = 0; s < sels.length; s++) {
+                                        if (Array.from(document.querySelectorAll(sels[s])).some(vis)) return true;
+                                    }
+                                    return Array.from(document.querySelectorAll('div, span, p')).some(function(el) {
+                                        return vis(el) && /^please\s*wait\.{0,3}$/i.test((el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim());
+                                    });
+                                };
+
+                                var waitLoaderFinish = async function() {
+                                    var end = Date.now() + 60000;
+                                    while (Date.now() < end) {
+                                        if (!isLoaderActiveNow()) {
+                                            await new Promise(function(r) { setTimeout(r, 120); });
+                                            if (!isLoaderActiveNow()) return;
+                                        }
+                                        await new Promise(function(r) { setTimeout(r, 150); });
+                                    }
+                                };
+
+                                var allClassCodes = ['SL', '3E', '3A', '2A', '1A', 'CC', 'EC', '2S'];
+                                var otherClassCodes = allClassCodes.filter(function(c) {
+                                    return c !== targetClass;
                                 });
 
-                                if (exactDateElement) {
+                                var hasOnlyTargetClassCode = function(upperTxt) {
+                                    var hasTarget =
+                                        (upperTxt.indexOf('(' + targetClass + ')') !== -1 && upperTxt.indexOf(wantedClassName) !== -1) ||
+                                        new RegExp('(^|[^A-Z0-9])' + targetClass + '([^A-Z0-9]|$)').test(upperTxt);
+                                    if (!hasTarget) return false;
+                                    var hasOther = otherClassCodes.some(function(oc) {
+                                        return new RegExp('(^|[^A-Z0-9])' + oc + '([^A-Z0-9]|$)').test(upperTxt);
+                                    });
+                                    return !hasOther;
+                                };
+
+                                var findExactDateBoxInCard = function(card) {
+                                    if (!card || !card.isConnected) return null;
+                                    var dayNum = parseInt(targetDay, 10);
+                                    if (isNaN(dayNum)) return null;
+                                    var dateRegex = new RegExp('(^|[^0-9])0?' + dayNum + '\\s+' + targetMonth + '(\\b|$)', 'i');
+                                    var avlRegex = /\b(AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT\s+AVAILABLE)\b/i;
+
+                                    var dateCandidates = Array.from(card.querySelectorAll('div, td, span, button, a'));
+                                    dateCandidates.sort(function(a, b) {
+                                        return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
+                                    });
+                                    return dateCandidates.find(function(el) {
+                                        if (!el || !el.isConnected || el.offsetParent === null) return false;
+                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                        if (!txt || txt.length > 90) return false;
+                                        return dateRegex.test(txt) && avlRegex.test(txt);
+                                    }) || null;
+                                };
+
+                                var clickClassToReExpandDateCard = function(card) {
+                                    if (!card || !card.isConnected) return false;
+                                    var cCandidates = Array.from(card.querySelectorAll('button, a, label, span, div, td'));
+                                    var cMatch = null;
+                                    for (var ci2 = 0; ci2 < cCandidates.length; ci2++) {
+                                        var cel = cCandidates[ci2];
+                                        if (!cel || !cel.isConnected || cel.offsetParent === null) continue;
+                                        var ctxt = (cel.innerText || cel.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                        if (!ctxt || ctxt.length > 80) continue;
+                                        if (!hasOnlyTargetClassCode(ctxt)) continue;
+
+                                        var smaller = cCandidates.some(function(ch) {
+                                            if (ch === cel || !cel.contains(ch) || ch.offsetParent === null) return false;
+                                            var cht = (ch.innerText || ch.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                            return hasOnlyTargetClassCode(cht) && cht.length <= 80;
+                                        });
+                                        if (smaller) continue;
+
+                                        cMatch = cel.closest('button, a, label, [role="button"], [role="radio"], td, div') || cel;
+                                        break;
+                                    }
+                                    if (!cMatch) return false;
+                                    try { cMatch.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                                    try {
+                                        var rct = cMatch.getBoundingClientRect();
+                                        var x = rct.left + rct.width / 2;
+                                        var y = rct.top + rct.height / 2;
+                                        cMatch.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
+                                        cMatch.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
+                                        cMatch.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
+                                    } catch (_) {
+                                        try { cMatch.click(); } catch (__) {}
+                                    }
+                                    return true;
+                                };
+
+                                // Date of Journey card select + error retry + hide hone par class click se re-expand (max 20 retries)
+                                var dateSelectRetryLimit = 20;
+                                for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
+                                    detectAndCloseIRCTCError();
+                                    if (isLoaderActiveNow()) {
+                                        await waitLoaderFinish();
+                                    }
+
+                                    targetCard = findFreshTrainCard() || targetCard;
+                                    if (!targetCard) {
+                                        await new Promise(function(r) { setTimeout(r, 300); });
+                                        continue;
+                                    }
+
+                                    var exactDateElement = findExactDateBoxInCard(targetCard);
+
+                                    // Agar 5-7 retry ke baad date card hide ho gaya hai -> class par click karke expand karo
+                                    if (!exactDateElement) {
+                                        diagnosticLogs.push('Date card hidden -> class ' + targetClass + ' par click karke expand kar rahe hain (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+                                        await liveProgress('JOURNEY DATE RETRY', 'DATE CARD EXPAND RETRY: (' + (dTry + 1) + ' / ' + dateSelectRetryLimit + ')', 35);
+                                        clickClassToReExpandDateCard(targetCard);
+
+                                        await new Promise(function(r) { setTimeout(r, 150); });
+                                        if (isLoaderActiveNow()) {
+                                            await waitLoaderFinish();
+                                        } else {
+                                            for (var w = 0; w < 8; w++) {
+                                                if (isLoaderActiveNow()) { await waitLoaderFinish(); break; }
+                                                targetCard = findFreshTrainCard() || targetCard;
+                                                if (findExactDateBoxInCard(targetCard)) break;
+                                                await new Promise(function(r) { setTimeout(r, 150); });
+                                            }
+                                        }
+                                        targetCard = findFreshTrainCard() || targetCard;
+                                        exactDateElement = findExactDateBoxInCard(targetCard);
+                                    }
+
+                                    if (!exactDateElement) {
+                                        diagnosticLogs.push("Journey date NOT found yet: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
+                                        await new Promise(function(r) { setTimeout(r, 400); });
+                                        continue;
+                                    }
+
+                                    // Date card mil gaya -> click karo
                                     try { exactDateElement.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
                                     await new Promise(function(r) { setTimeout(r, 100); });
                                     exactDateElement.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                                    try { exactDateElement.click(); } catch (_) {}
+
+                                    // Click ke baad Please Wait loader aaye to hatne ka wait karo
+                                    await new Promise(function(r) { setTimeout(r, 150); });
+                                    if (isLoaderActiveNow()) {
+                                        await waitLoaderFinish();
+                                    }
+
+                                    // Check karo ki date card click ke baad High Load / Unable to process error aaya kya
+                                    var dateClickErr = detectAndCloseIRCTCError();
+                                    if (dateClickErr) {
+                                        var isHl = /high load/i.test(dateClickErr);
+                                        await liveProgress(
+                                            isHl ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
+                                            (isHl ? 'HIGHLOAD' : 'UNABLE TO PROCESS') + ' ERROR: (RETRY ' + (dTry + 1) + ' / ' + dateSelectRetryLimit + ')',
+                                            36
+                                        );
+                                        diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+                                        await new Promise(function(r) { setTimeout(r, 800); });
+                                        continue;
+                                    }
+
+                                    // Confirm karo ki click ke baad bhi date card visible hai (hide nahi hua)
+                                    targetCard = findFreshTrainCard() || targetCard;
+                                    if (!findExactDateBoxInCard(targetCard)) {
+                                        diagnosticLogs.push('Date card select ke baad hide ho gaya -> agle cycle me class se expand karega (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+                                        continue;
+                                    }
+
                                     journeyDateSelected = true;
                                     await liveProgress('DATE CONFIRMED', 'Journey date successfully select ho gayi hain.', 38);
                                     diagnosticLogs.push("Journey date selected successfully: " + targetDay + " " + targetMonth);
 
                                     try {
                                         if (typeof window.__bossSendAvlFare === 'function') {
-                                            var boxTxt = (exactDateElement.innerText || exactDateElement.textContent || '').replace(/\s+/g, ' ').trim();
+                                            var latestDateEl = findExactDateBoxInCard(targetCard) || exactDateElement;
+                                            var boxTxt = (latestDateEl.innerText || latestDateEl.textContent || '').replace(/\s+/g, ' ').trim();
                                             var fullCardTxt = (targetCard.innerText || targetCard.textContent || '').replace(/\s+/g, ' ').trim();
                                             var avlMatch = boxTxt.match(/\b((?:AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT AVAILABLE)[\s-]*\d*(?:\s*\/\s*(?:WL|RAC)?\s*\d+)?)\b/i);
                                             var fareMatch = (boxTxt + ' ' + fullCardTxt).match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
@@ -3276,9 +3499,8 @@ if (isFirefoxWEB4DateFlow) {
                                         }
                                     } catch (_) {}
 
-                                    await new Promise(function(r) { setTimeout(r, 800); });
-                                } else {
-                                    diagnosticLogs.push("Journey date NOT found: " + targetDay + " " + targetMonth);
+                                    await new Promise(function(r) { setTimeout(r, 400); });
+                                    break;
                                 }
                             }
                         }
@@ -3389,33 +3611,100 @@ if (isFirefoxWEB4DateFlow) {
 
                     var lastBookHadError = false;
 
-        for (var bTry = 0; bTry < bookRetryLimit && !passengerPageReached; bTry++) {
+      for (var bTry = 0; bTry < bookRetryLimit && !passengerPageReached; bTry++) {
                         if (checkPassengerPage()) break;
                         detectAndCloseIRCTCError();
 
                         targetCard = findFreshTrainCard();
 
-                        // Agar retry ke dauran date/availability card hide ho gaya hai, to selected class par click karke wapas expand karein
+                        // "Please Wait..." ya loading spinner visible hai ya nahi
+                        var isPleaseWaitLoaderVisible = function() {
+                            var visible = function(el) {
+                                if (!el || !el.isConnected) return false;
+                                var st = window.getComputedStyle(el);
+                                return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0 && el.getClientRects().length > 0;
+                            };
+                            var spinnerSelectors = [
+                                '.ui-blockui', '.p-blockui', '.ui-widget-overlay',
+                                '.ngx-spinner-overlay', '.ngx-spinner', '.loader',
+                                '.loading', '.spinner', '.pi-spinner', 'mat-spinner',
+                                'mat-progress-spinner', '[aria-busy="true"]'
+                            ];
+                            for (var s = 0; s < spinnerSelectors.length; s++) {
+                                if (Array.from(document.querySelectorAll(spinnerSelectors[s])).some(visible)) {
+                                    return true;
+                                }
+                            }
+                            return Array.from(document.querySelectorAll('div, span, p')).some(function(el) {
+                                if (!visible(el)) return false;
+                                var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                return /^please\s*wait\.{0,3}$/i.test(txt);
+                            });
+                        };
+
+                        // Loader hatne ka wait (kam ya zyada jitna bhi chale)
+                        async function waitUntilLoaderGone(maxWaitMs) {
+                            var deadline = Date.now() + (maxWaitMs || 60000);
+                            while (Date.now() < deadline) {
+                                if (!isPleaseWaitLoaderVisible()) {
+                                    await new Promise(function(r) { setTimeout(r, 120); });
+                                    if (!isPleaseWaitLoaderVisible()) return true;
+                                }
+                                await new Promise(function(r) { setTimeout(r, 150); });
+                            }
+                            return !isPleaseWaitLoaderVisible();
+                        }
+
+                        // Date/availability boxes actual mein visible hain ya nahi
                         var isDateCardVisibleNow = function(card) {
                             if (!card || !card.isConnected) return false;
-                            var hasBook = Array.from(card.querySelectorAll('button, a')).some(function(b) {
-                                var t = (b.innerText || b.textContent || '').trim().toUpperCase();
-                                return t.indexOf('BOOK NOW') !== -1;
-                            });
-                            var hasBox = Array.from(
+                            return Array.from(
                                 card.querySelectorAll('div.avl-date, div.pre-avl, div.box-avl, td, div.ng-star-inserted')
                             ).some(function(box) {
                                 if (!box || !box.isConnected || box.offsetParent === null) return false;
                                 var t = (box.innerText || box.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
                                 return (
                                     (t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1) &&
-                                    t.length < 100
+                                    t.length < 100 &&
+                                    box.querySelectorAll('div.avl-date, div.pre-avl').length === 0
                                 );
                             });
-                            return hasBook || hasBox;
                         };
 
-                        if (targetCard && !isDateCardVisibleNow(targetCard)) {
+                        var findDateBoxForRetry = function(card) {
+                            if (!card || !card.isConnected) return null;
+                            var wantedTxt = (targetDay && targetMonth) ? (targetDay + ' ' + targetMonth).toUpperCase() : '';
+                            var cands = Array.from(card.querySelectorAll('div, td, span, button, a'))
+                                .sort(function(a, b) {
+                                    return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
+                                });
+                            return cands.find(function(el) {
+                                if (!el || !el.isConnected || el.offsetParent === null) return false;
+                                var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                if (!t || t.length > 100) return false;
+                                var hasAvl = t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1;
+                                if (!hasAvl) return false;
+                                return wantedTxt ? t.indexOf(wantedTxt) !== -1 : true;
+                            }) || null;
+                        };
+
+                        var selectDateBoxForRetry = async function(card) {
+                            var dateEl = findDateBoxForRetry(card);
+                            if (!dateEl) return false;
+                            try { dateEl.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                            dateEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                            try { dateEl.click(); } catch (_) {}
+                            await new Promise(function(r) { setTimeout(r, 150); });
+                            if (isPleaseWaitLoaderVisible()) {
+                                await waitUntilLoaderGone(60000);
+                            }
+                            await new Promise(function(r) { setTimeout(r, 150); });
+                            var freshAfter = findFreshTrainCard() || card;
+                            return Boolean(freshAfter && isDateCardVisibleNow(freshAfter));
+                        };
+
+                        function clickWebClassTabToExpand(card) {
+                            if (!card || !card.isConnected) return false;
                             var clsCode = String(payload.trainClass || '').trim().toUpperCase();
                             var clsLabels = {
                                 'SL': 'SLEEPER',
@@ -3426,33 +3715,119 @@ if (isFirefoxWEB4DateFlow) {
                             };
                             var clsFull = clsLabels[clsCode] || clsCode;
 
-                            for (var reExp = 0; reExp < 20; reExp++) {
-                                detectAndCloseIRCTCError();
-                                targetCard = findFreshTrainCard() || targetCard;
-                                if (!targetCard) {
-                                    await new Promise(function(r) { setTimeout(r, 350); });
-                                    continue;
-                                }
-                                if (isDateCardVisibleNow(targetCard)) break;
+                            var candidates = Array.from(card.querySelectorAll('button, a, label, span, div, td'));
+                            var matched = null;
 
-                                var clsTarget = Array.from(targetCard.querySelectorAll('button, a, label, span, div')).find(function(el) {
-                                    if (!el || !el.isConnected) return false;
-                                    var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                    return (t.indexOf('(' + clsCode + ')') !== -1 && t.indexOf(clsFull) !== -1) ||
-                                           new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(t);
+                            for (var i = 0; i < candidates.length; i++) {
+                                var el = candidates[i];
+                                if (!el || !el.isConnected || el.offsetParent === null) continue;
+                                var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                if (!txt || txt.length > 80) continue;
+
+                                var isExactMatch =
+                                    (txt.indexOf('(' + clsCode + ')') !== -1 && txt.indexOf(clsFull) !== -1) ||
+                                    new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(txt);
+
+                                if (!isExactMatch) continue;
+
+                                var hasSmallerMatch = candidates.some(function(other) {
+                                    if (other === el || !el.contains(other) || other.offsetParent === null) return false;
+                                    var oTxt = (other.innerText || other.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                    return (
+                                        ((oTxt.indexOf('(' + clsCode + ')') !== -1 && oTxt.indexOf(clsFull) !== -1) ||
+                                        new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(oTxt)) &&
+                                        oTxt.length <= 80
+                                    );
                                 });
-                                var clsBtn = clsTarget
-                                    ? (clsTarget.closest('button, a, label, [role="button"], [role="radio"]') || clsTarget)
-                                    : null;
-                                if (clsBtn) {
-                                    try { clsBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
-                                    try { clsBtn.click(); } catch (_) {}
-                                    diagnosticLogs.push('Date card hidden during retry -> re-clicking class ' + clsCode + ' (' + (reExp + 1) + '/20)');
-                                }
-                                await new Promise(function(r) { setTimeout(r, 350); });
-                                targetCard = findFreshTrainCard() || targetCard;
-                                if (targetCard && isDateCardVisibleNow(targetCard)) break;
+                                if (hasSmallerMatch) continue;
+
+                                matched = el.closest('button, a, label, [role="button"], [role="radio"], td, div') || el;
+                                break;
                             }
+
+                            if (!matched) return false;
+
+                            try { matched.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                            try {
+                                var rect = matched.getBoundingClientRect();
+                                var cx = rect.left + rect.width / 2;
+                                var cy = rect.top + rect.height / 2;
+                                matched.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+                                matched.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+                                matched.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+                            } catch (_) {
+                                try { matched.click(); } catch (__) {}
+                            }
+                            return true;
+                        }
+
+                        if (isPleaseWaitLoaderVisible()) {
+                            await waitUntilLoaderGone(60000);
+                        }
+
+                        var clsCode = String(payload.trainClass || '').trim().toUpperCase();
+                        var dateCardStableAfterSelect = false;
+
+                        for (var reExp = 0; reExp < 20; reExp++) {
+                            detectAndCloseIRCTCError();
+                            if (isPleaseWaitLoaderVisible()) {
+                                await waitUntilLoaderGone(60000);
+                            }
+
+                            targetCard = findFreshTrainCard() || targetCard;
+                            if (!targetCard) {
+                                await new Promise(function(r) { setTimeout(r, 250); });
+                                continue;
+                            }
+
+                            if (isDateCardVisibleNow(targetCard)) {
+                                var okNow = await selectDateBoxForRetry(targetCard);
+                                if (okNow) {
+                                    dateCardStableAfterSelect = true;
+                                    break;
+                                }
+                                diagnosticLogs.push(
+                                    'Date card click ke baad hide ho gaya -> class ' + clsCode +
+                                    ' re-expand kar rahe hain [' + (reExp + 1) + '/20]'
+                                );
+                            }
+
+                            var clickedTab = clickWebClassTabToExpand(targetCard);
+                            diagnosticLogs.push(
+                                'Date card not visible -> class ' + clsCode +
+                                ' click (' + (clickedTab ? 'sent' : 'not found') + ') [' + (reExp + 1) + '/20]'
+                            );
+
+                            await new Promise(function(r) { setTimeout(r, 150); });
+                            if (isPleaseWaitLoaderVisible()) {
+                                await waitUntilLoaderGone(60000);
+                            } else {
+                                for (var expWait = 0; expWait < 8; expWait++) {
+                                    if (isPleaseWaitLoaderVisible()) {
+                                        await waitUntilLoaderGone(60000);
+                                        break;
+                                    }
+                                    targetCard = findFreshTrainCard() || targetCard;
+                                    if (targetCard && isDateCardVisibleNow(targetCard)) break;
+                                    await new Promise(function(r) { setTimeout(r, 150); });
+                                }
+                            }
+
+                            targetCard = findFreshTrainCard() || targetCard;
+                            if (targetCard && isDateCardVisibleNow(targetCard)) {
+                                var okAfterExpand = await selectDateBoxForRetry(targetCard);
+                                if (okAfterExpand) {
+                                    dateCardStableAfterSelect = true;
+                                    break;
+                                }
+                                diagnosticLogs.push(
+                                    'Expand ke baad date card select karte hi phir hide ho gaya [' + (reExp + 1) + '/20]'
+                                );
+                            }
+                        }
+
+                        if (!dateCardStableAfterSelect && targetCard) {
+                            await selectDateBoxForRetry(targetCard);
                         }
 
                         if (!targetCard) {
@@ -3597,20 +3972,79 @@ if (isFirefoxWEB4DateFlow) {
                 }
                 diagnosticLogs.push("WEB4: Passenger page opened.");
 
-                var newPassengerBtn = document.querySelector('button.btn.btn-new-passenger');
+                var isWeb4FormLoaderVisible = function() {
+                    var visible = function(el) {
+                        if (!el || !el.isConnected) return false;
+                        var st = window.getComputedStyle(el);
+                        return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0 && el.getClientRects().length > 0;
+                    };
+                    var spinnerSels = [
+                        '.ui-blockui', '.p-blockui', '.ui-widget-overlay',
+                        '.ngx-spinner-overlay', '.ngx-spinner', '.loader',
+                        '.loading', '.spinner', '.pi-spinner', 'mat-spinner',
+                        'mat-progress-spinner', '[aria-busy="true"]'
+                    ];
+                    for (var s = 0; s < spinnerSels.length; s++) {
+                        if (Array.from(document.querySelectorAll(spinnerSels[s])).some(visible)) return true;
+                    }
+                    return Array.from(document.querySelectorAll('div, span, p')).some(function(el) {
+                        if (!visible(el)) return false;
+                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                        return /^please\s*wait\.{0,3}$/i.test(txt);
+                    });
+                };
+
+                var newPassengerBtn = null;
+                var psgnInputSelector = 'input[formcontrolname="passengerName"], input[placeholder*="Full Name"], input[placeholder*="Govt"]';
+
+                // Maximum ~60 seconds tak New Passenger button ya ready passenger form ka wait
+                for (var npWait = 0; npWait < 120; npWait++) {
+                    if (isWeb4FormLoaderVisible()) {
+                        await new Promise(function(resolve) { setTimeout(resolve, 500); });
+                        continue;
+                    }
+
+                    var existingPsgnInput = document.querySelector(psgnInputSelector);
+                    if (existingPsgnInput && existingPsgnInput.getClientRects().length > 0) {
+                        diagnosticLogs.push("WEB4: Passenger input already visible; New Passenger click skipped.");
+                        break;
+                    }
+
+                    newPassengerBtn =
+                        document.querySelector('button.btn.btn-new-passenger, button.btn-new-passenger') ||
+                        Array.from(document.querySelectorAll('button, a, span')).find(function(el) {
+                            if (!el || !el.isConnected || el.getClientRects().length === 0) return false;
+                            var st = window.getComputedStyle(el);
+                            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                            var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                            return txt === 'new passenger' || txt === '+ new passenger' || txt === 'add passenger';
+                        }) ||
+                        null;
+
+                    if (newPassengerBtn) break;
+
+                    await new Promise(function(resolve) { setTimeout(resolve, 500); });
+                }
+
                 if (newPassengerBtn) {
+                    try { newPassengerBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
                     newPassengerBtn.click();
                     diagnosticLogs.push("WEB4: New Passenger button clicked.");
-                } else {
+                } else if (!document.querySelector(psgnInputSelector)) {
                     return { success: false, error: 'WEB4: New Passenger button nahi mila.', logs: diagnosticLogs };
                 }
 
-                for (var f = 0; f < 40; f++) {
-                    await new Promise(function(resolve) { setTimeout(resolve, 250); });
-                    nameInputs = Array.from(
-                        document.querySelectorAll('input[formcontrolname="passengerName"], input[placeholder*="Full Name"], input[placeholder*="Govt"]')
-                    );
+                // Maximum ~60 seconds tak passenger input fields render hone ka wait
+                for (var f = 0; f < 120; f++) {
+                    if (isWeb4FormLoaderVisible()) {
+                        await new Promise(function(resolve) { setTimeout(resolve, 500); });
+                        continue;
+                    }
+                    nameInputs = Array.from(document.querySelectorAll(psgnInputSelector)).filter(function(el) {
+                        return el.getClientRects().length > 0;
+                    });
                     if (nameInputs.length > 0) break;
+                    await new Promise(function(resolve) { setTimeout(resolve, 500); });
                 }
                 navSuccess = nameInputs.length > 0;
             } else {
@@ -3715,35 +4149,255 @@ if (isFirefoxWEB4DateFlow) {
 
                     try {
                         if (String(payload.browserType || '').trim().toUpperCase() === 'WEB4') {
-                            var web4GenderDropdown = document.querySelectorAll('p-dropdown[formcontrolname="passengerGender"]')[0];
                             var web4GenderLabel = wantedGender === 'F' ? 'Female' : wantedGender === 'T' ? 'Transgender' : 'Male';
-                            if (web4GenderDropdown) {
-                                var web4CurrentLabel = web4GenderDropdown.querySelector('.ui-dropdown-label');
-                                var web4CurrentText = web4CurrentLabel ? (web4CurrentLabel.innerText || '').trim() : '';
-                                if (web4CurrentText.toUpperCase() !== web4GenderLabel.toUpperCase()) {
-                                    var triggerEl = web4GenderDropdown.querySelector('.ui-dropdown-trigger') || web4GenderDropdown;
-                                    triggerEl.click();
-                                    await new Promise(function(r) { setTimeout(r, 150); });
-                                    var optEl = Array.from(
-                                        document.querySelectorAll('.ui-dropdown-panel li[role="option"], .p-dropdown-panel li[role="option"], li[role="option"]')
-                                    ).filter(function(o) { return o.getClientRects().length > 0; }).find(function(o) {
-                                        var t = (o.getAttribute('aria-label') || o.innerText || o.textContent || '').trim().toUpperCase();
-                                        return t === web4GenderLabel.toUpperCase();
+                            var web4GenderUpper = web4GenderLabel.toUpperCase();
+                            var genderSelectedWeb4 = false;
+
+                            // Thoda controlled pause taaki Name & Age DOM mein settle ho jayein
+                            await new Promise(function(r) { setTimeout(r, 250); });
+
+                            var activePassengerScope =
+                                (nameInput && nameInput.closest('form, .passenger-box, .passenger-card, .ap-passenger-form, [class*="passenger"], .row, .card, div[class*="form"]')) ||
+                                (ageInput && ageInput.closest('form, .passenger-box, .passenger-card, .ap-passenger-form, [class*="passenger"], .row, .card, div[class*="form"]')) ||
+                                document;
+
+                            var isGenderOptionSelected4 = function(el) {
+                                if (!el || !el.isConnected) return false;
+                                var targetEl = el.closest('button, label, [role="radio"], [role="button"], a, li') || el;
+                                if (targetEl.tagName === 'INPUT' && targetEl.checked) return true;
+                                var checkedInput = targetEl.querySelector('input[type="radio"]:checked');
+                                if (checkedInput) return true;
+                                var ariaChecked = String(targetEl.getAttribute('aria-checked') || targetEl.getAttribute('aria-pressed') || '').toLowerCase();
+                                if (ariaChecked === 'true') return true;
+                                var cls = String(targetEl.className || '').toLowerCase();
+                                return /\b(active|selected|checked|btn-primary|bg-primary)\b/.test(cls);
+                            };
+
+                            var findGenderOptionInScope4 = function(scopeRoot) {
+                                var roots = scopeRoot && scopeRoot !== document ? [scopeRoot, document] : [document];
+                                for (var rIdx = 0; rIdx < roots.length; rIdx++) {
+                                    var root = roots[rIdx];
+                                    var cands = Array.from(
+                                        root.querySelectorAll('button, label, span, div, a, li, [role="radio"], [role="button"], input[type="radio"]')
+                                    ).filter(function(el) {
+                                        if (!el || !el.isConnected || el.getClientRects().length === 0) return false;
+                                        var st = window.getComputedStyle(el);
+                                        return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) !== 0;
                                     });
-                                    if (optEl) {
-                                        optEl.click();
-                                        await new Promise(function(r) { setTimeout(r, 180); });
-                                        var verifyLabel4 = web4GenderDropdown.querySelector('.ui-dropdown-label');
-                                        var verifyText4 = verifyLabel4 ? (verifyLabel4.innerText || '').trim() : '';
-                                        if (verifyText4.toUpperCase() === web4GenderLabel.toUpperCase()) {
-                                            var addBtn4 = Array.from(document.querySelectorAll('button.ap-add-btn')).find(function(b) {
-                                                return (b.innerText || b.textContent || '').trim().toUpperCase() === 'ADD' && !b.disabled && b.getClientRects().length > 0;
-                                            });
-                                            if (addBtn4) addBtn4.click();
+
+                                    cands.sort(function(a, b) {
+                                        if (nameInput && nameInput.compareDocumentPosition) {
+                                            var aAfter = (nameInput.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) ? 0 : 1;
+                                            var bAfter = (nameInput.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) ? 0 : 1;
+                                            if (aAfter !== bAfter) return aAfter - bAfter;
+                                        }
+                                        return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
+                                    });
+
+                                    var found = cands.find(function(el) {
+                                        if (el.tagName === 'INPUT') {
+                                            var val = String(el.value || '').trim().toUpperCase();
+                                            var aria = String(el.getAttribute('aria-label') || '').trim().toUpperCase();
+                                            return val === web4GenderUpper || val === wantedGender || aria === web4GenderUpper;
+                                        }
+                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                        return txt === web4GenderUpper;
+                                    });
+
+                                    if (found) return found;
+                                }
+                                return null;
+                            };
+
+                            // Jab tak gender select confirm na ho tab tak retry karo
+                            for (var gTry = 0; gTry < 12; gTry++) {
+                                var gOpt = findGenderOptionInScope4(activePassengerScope);
+                                if (gOpt) {
+                                    var clickableG = gOpt.closest('button, label, [role="radio"], [role="button"], a, li') || gOpt;
+                                    if (isGenderOptionSelected4(clickableG)) {
+                                        genderSelectedWeb4 = true;
+                                        break;
+                                    }
+                                    try { clickableG.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                                    try {
+                                        var rctG = clickableG.getBoundingClientRect();
+                                        var xg = rctG.left + rctG.width / 2;
+                                        var yg = rctG.top + rctG.height / 2;
+                                        clickableG.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: xg, clientY: yg }));
+                                        clickableG.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: xg, clientY: yg }));
+                                        clickableG.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: xg, clientY: yg }));
+                                    } catch (_) {}
+                                    try { clickableG.click(); } catch (__) {}
+
+                                    await new Promise(function(r) { setTimeout(r, 250); });
+                                    if (isGenderOptionSelected4(clickableG)) {
+                                        genderSelectedWeb4 = true;
+                                        break;
+                                    }
+                                }
+                                await new Promise(function(r) { setTimeout(r, 250); });
+                            }
+
+                            // STRICT GATE: Name, Age aur Gender teeno properly fill & confirm hone par hi ADD click hoga
+                            var isNameValid4 = String(nameInput.value || '').trim().length >= 2;
+                            var isAgeValid4 = String(ageInput.value || '').trim().length >= 1 && !isNaN(Number(ageInput.value));
+
+                            if (!isNameValid4 || !isAgeValid4 || !genderSelectedWeb4) {
+                                diagnosticLogs.push(
+                                    'WEB4 BLOCKED ADD: Passenger ' + (i + 1) +
+                                    ' incomplete (name=' + isNameValid4 + ', age=' + isAgeValid4 + ', gender=' + genderSelectedWeb4 + ')'
+                                );
+                                return {
+                                    success: false,
+                                    error: 'WEB4: Passenger ' + (i + 1) + ' ke sabhi fields (Name/Age/Gender) proper fill nahi hue, isliye ADD roka gaya.',
+                                    logs: diagnosticLogs
+                                };
+                            }
+
+                            diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' Name, Age & Gender confirmed (' + web4GenderLabel + ').');
+                            await new Promise(function(r) { setTimeout(r, 250); });
+
+                            // WEB4 CATERING DROPDOWN (Sirf agar train mein option ho, ADD click se pehle)
+                            try {
+                                var w4WantedFood = String(
+                                    (p && (p.food || p.meal || p.catering || p.foodChoice)) ||
+                                    'Veg'
+                                ).trim();
+                                var w4WantedFoodUpper = w4WantedFood.toUpperCase();
+                                var w4FoodAliases = [w4WantedFoodUpper];
+                                if (w4WantedFoodUpper === 'VEG' || w4WantedFoodUpper === 'V') w4FoodAliases.push('VEGETARIAN', 'V', 'VEG');
+                                else if (w4WantedFoodUpper === 'NON VEG' || w4WantedFoodUpper === 'NON-VEG' || w4WantedFoodUpper === 'N') w4FoodAliases.push('NON-VEG', 'NON VEGETARIAN', 'N');
+                                else if (w4WantedFoodUpper === 'NO FOOD' || w4WantedFoodUpper === 'D') w4FoodAliases.push('NO FOOD', 'DONT WANT FOOD', "DON'T WANT FOOD", 'NONE', 'D');
+                                else if (w4WantedFoodUpper === 'JAIN MEAL' || w4WantedFoodUpper === 'J') w4FoodAliases.push('JAIN', 'J');
+                                else if (w4WantedFoodUpper === 'VEG (DIABETIC)') w4FoodAliases.push('VEG DIABETIC', 'DIABETIC VEG');
+                                else if (w4WantedFoodUpper === 'NON VEG (DIABETIC)') w4FoodAliases.push('NON VEG DIABETIC', 'NON-VEG DIABETIC', 'DIABETIC NON VEG');
+                                else if (w4WantedFoodUpper === 'TEA / COFFEE') w4FoodAliases.push('TEA', 'COFFEE', 'TEA/COFFEE');
+
+                                var matchW4Food = function(txtVal) {
+                                    var clean = String(txtVal || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                    if (!clean || /^(SELECT|CHOOSE|FOOD|MEAL|CATERING)/.test(clean)) return false;
+                                    if (w4WantedFoodUpper === 'VEG' || w4WantedFoodUpper === 'V') {
+                                        if (/NON[\s-]*VEG/.test(clean)) return false;
+                                    }
+                                    return w4FoodAliases.some(function(alias) {
+                                        return clean === alias || clean.indexOf(alias) === 0;
+                                    });
+                                };
+
+                                var w4CatSelect = Array.from(document.querySelectorAll('select')).find(function(sel) {
+                                    if (!sel || !sel.isConnected || sel.getClientRects().length === 0) return false;
+                                    var st = window.getComputedStyle(sel);
+                                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                                    var meta = [
+                                        sel.getAttribute('formcontrolname') || '',
+                                        sel.getAttribute('name') || '',
+                                        sel.getAttribute('id') || '',
+                                        sel.getAttribute('aria-label') || '',
+                                        (sel.parentElement && (sel.parentElement.innerText || sel.parentElement.textContent)) || ''
+                                    ].join(' ').toUpperCase();
+                                    if (/FOOD|MEAL|CATERING/.test(meta)) return true;
+                                    return Array.from(sel.options || []).some(function(o) {
+                                        return /VEG|NON[\s-]*VEG|NO\s*FOOD|JAIN|TEA|COFFEE/.test(String(o.text || '').toUpperCase());
+                                    });
+                                }) || null;
+
+                                var w4CatPrime = !w4CatSelect ? (
+                                    Array.from(document.querySelectorAll('p-dropdown, .p-dropdown, .ui-dropdown, [role="combobox"]')).find(function(dd) {
+                                        if (!dd || !dd.isConnected || dd.getClientRects().length === 0) return false;
+                                        var st = window.getComputedStyle(dd);
+                                        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                                        var meta = [
+                                            dd.getAttribute('formcontrolname') || '',
+                                            dd.getAttribute('placeholder') || '',
+                                            dd.getAttribute('aria-label') || '',
+                                            dd.innerText || '',
+                                            (dd.parentElement && dd.parentElement.innerText) || ''
+                                        ].join(' ').toUpperCase();
+                                        return /FOOD|MEAL|CATERING|VEG/.test(meta);
+                                    }) || null
+                                ) : null;
+
+                                if (!w4CatSelect && !w4CatPrime) {
+                                    diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' catering dropdown nahi mila, skip kiya.');
+                                } else if (w4CatSelect) {
+                                    var w4OptMatch = Array.from(w4CatSelect.options || []).find(function(opt) {
+                                        return matchW4Food(opt.text || opt.innerText) || matchW4Food(opt.value);
+                                    });
+                                    if (w4OptMatch) {
+                                        var w4FoodSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+                                        w4FoodSetter.call(w4CatSelect, w4OptMatch.value);
+                                        w4CatSelect.dispatchEvent(new Event('input', { bubbles: true }));
+                                        w4CatSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                                        w4CatSelect.dispatchEvent(new Event('blur', { bubbles: true }));
+                                        await new Promise(function(r) { setTimeout(r, 200); });
+                                        diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' catering select -> ' + (w4OptMatch.text || w4WantedFood));
+                                    }
+                                } else if (w4CatPrime) {
+                                    var curW4FoodTxt = (w4CatPrime.innerText || w4CatPrime.textContent || '').trim();
+                                    if (!matchW4Food(curW4FoodTxt)) {
+                                        var w4FoodTrig = w4CatPrime.querySelector('.p-dropdown-trigger, .ui-dropdown-trigger') || w4CatPrime;
+                                        try { w4FoodTrig.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                                        w4FoodTrig.click();
+                                        await new Promise(function(r) { setTimeout(r, 250); });
+                                        var w4FoodOpt = Array.from(
+                                            document.querySelectorAll('.p-dropdown-panel li, .ui-dropdown-panel li, .p-dropdown-item, .ui-dropdown-item, [role="option"], li')
+                                        ).filter(function(o) {
+                                            if (!o || !o.isConnected || o.getClientRects().length === 0) return false;
+                                            var st = window.getComputedStyle(o);
+                                            return st.display !== 'none' && st.visibility !== 'hidden';
+                                        }).find(function(o) {
+                                            return matchW4Food(o.getAttribute('aria-label') || o.innerText || o.textContent);
+                                        });
+                                        if (w4FoodOpt) {
+                                            w4FoodOpt.click();
+                                            await new Promise(function(r) { setTimeout(r, 200); });
+                                            diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' catering dropdown -> ' + (w4FoodOpt.innerText || w4WantedFood).trim());
                                         }
                                     }
                                 }
+                            } catch (w4FoodErr) {
+                                diagnosticLogs.push('WEB4: Catering skip/error (non-blocking): ' + (w4FoodErr && w4FoodErr.message ? w4FoodErr.message : String(w4FoodErr)));
                             }
+
+                            // Sabhi fields confirm hone ke baad ADD / Add Passenger button click karo
+                            var addBtn4 = null;
+                            for (var abWait = 0; abWait < 12; abWait++) {
+                                addBtn4 = Array.from(document.querySelectorAll('button.ap-add-btn, button, a, [role="button"]')).find(function(b) {
+                                    if (!b || !b.isConnected || b.disabled || b.getClientRects().length === 0) return false;
+                                    if (String(b.getAttribute('aria-disabled') || '').toLowerCase() === 'true') return false;
+                                    var st = window.getComputedStyle(b);
+                                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                                    var bTxt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                    return (
+                                        bTxt === 'ADD' ||
+                                        bTxt === '+ ADD' ||
+                                        bTxt === 'ADD PASSENGER' ||
+                                        bTxt === '+ ADD PASSENGER'
+                                    );
+                                }) || null;
+
+                                if (addBtn4) break;
+                                await new Promise(function(r) { setTimeout(r, 200); });
+                            }
+
+                            if (addBtn4) {
+                                try { addBtn4.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                                try {
+                                    var aRect = addBtn4.getBoundingClientRect();
+                                    var ax = aRect.left + aRect.width / 2;
+                                    var ay = aRect.top + aRect.height / 2;
+                                    addBtn4.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: ax, clientY: ay }));
+                                    addBtn4.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: ax, clientY: ay }));
+                                    addBtn4.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: ax, clientY: ay }));
+                                } catch (_) {}
+                                try { addBtn4.click(); } catch (__) {}
+                                diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' ADD button clicked.');
+                                // Agle passenger ke liye form settle hone ka controlled pause
+                                await new Promise(function(r) { setTimeout(r, 300); });
+                            } else {
+                                diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' ADD button nahi mila.');
+                            }
+
                         } else {
                             var gSelect = document.querySelectorAll('select[formcontrolname="passengerGender"]')[i] || null;
                             if (!gSelect) {
@@ -3798,6 +4452,7 @@ if (isFirefoxWEB4DateFlow) {
                     diagnosticLogs.push('Passenger ' + (i + 1) + ' Name, Age and Gender filled together (' + wantedGender + ').');
                     // CATERING / FOOD CHOICE SELECTION (IF AVAILABLE ON TRAIN)
                     try {
+                        var foodFieldFound = false;
                         var wantedFood = String(p.food || p.meal || 'Veg').trim();
                         var wantedFoodUpper = wantedFood.toUpperCase();
 
@@ -3819,35 +4474,7 @@ if (isFirefoxWEB4DateFlow) {
                             });
                         }
 
-                        var foodFieldFound = false;
-
-                        if (String(payload.browserType || '').trim().toUpperCase() === 'WEB4') {
-                            var web4FoodDropdowns = Array.from(
-                                document.querySelectorAll('p-dropdown[formcontrolname*="food" i], p-dropdown[formcontrolname*="meal" i], p-dropdown[formcontrolname*="catering" i]')
-                            ).filter(function(el) { return el.getClientRects().length > 0; });
-
-                            var web4FoodDropdown = web4FoodDropdowns[0] || null;
-                            if (web4FoodDropdown) {
-                                foodFieldFound = true;
-                                var curFoodLbl = web4FoodDropdown.querySelector('.ui-dropdown-label, .p-dropdown-label');
-                                var curFoodTxt = curFoodLbl ? (curFoodLbl.innerText || '').trim() : '';
-                                if (!matchFoodText(curFoodTxt)) {
-                                    var fTrigger = web4FoodDropdown.querySelector('.ui-dropdown-trigger, .p-dropdown-trigger') || web4FoodDropdown;
-                                    fTrigger.click();
-                                    await new Promise(function(r) { setTimeout(r, 150); });
-                                    var fOpt = Array.from(
-                                        document.querySelectorAll('.ui-dropdown-panel li[role="option"], .p-dropdown-panel li[role="option"], li[role="option"]')
-                                    ).filter(function(o) { return o.getClientRects().length > 0; }).find(function(o) {
-                                        return matchFoodText(o.getAttribute('aria-label') || o.innerText || o.textContent);
-                                    });
-                                    if (fOpt) {
-                                        fOpt.click();
-                                        await new Promise(function(r) { setTimeout(r, 150); });
-                                        diagnosticLogs.push('WEB4: Passenger ' + (i + 1) + ' catering selected -> ' + wantedFood);
-                                    }
-                                }
-                            }
-                        } else {
+                        if (String(payload.browserType || '').trim().toUpperCase() !== 'WEB4') {
                             // 1. Native <select> check
                             var foodSelects = Array.from(
                                 document.querySelectorAll('select[formcontrolname*="food" i], select[formcontrolname*="meal" i], select[formcontrolname*="catering" i]')
@@ -3891,10 +4518,10 @@ if (isFirefoxWEB4DateFlow) {
                                     }
                                 }
                             }
-                        }
 
-                        if (!foodFieldFound) {
-                            diagnosticLogs.push('Passenger ' + (i + 1) + ': Catering field not available on this train, skipped safely.');
+                            if (!foodFieldFound) {
+                                diagnosticLogs.push('Passenger ' + (i + 1) + ': Catering field not available on this train, skipped safely.');
+                            }
                         }
                     } catch (foodErr) {
                         diagnosticLogs.push('Catering skip/error (non-blocking): ' + (foodErr && foodErr.message ? foodErr.message : String(foodErr)));
@@ -4039,75 +4666,168 @@ function findContinueButton(exactWeb4Second) {
  }) || null;
 }
 
+function isWeb4ElVisibleAndEnabled(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.disabled === true) return false;
+    if (String(el.getAttribute('aria-disabled') || '').toLowerCase() === 'true') return false;
+    if (el.classList && el.classList.contains('disabled')) return false;
+    var st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+}
+
+function findWeb4ContinueToPaymentBtn() {
+    var btns = Array.from(document.querySelectorAll('button, a, [role="button"], input[type="submit"]'));
+    return btns.find(function(b) {
+        if (!isWeb4ElVisibleAndEnabled(b)) return false;
+        var t = (b.innerText || b.textContent || b.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return t === 'continue to payment' || t.indexOf('continue to payment') !== -1 || t === 'continue';
+    }) || null;
+}
+
+
+function clickWeb4ElementReal(el) {
+    if (!el || !el.isConnected) return false;
+
+    try {
+        el.scrollIntoView({ behavior: 'auto', block: 'center' });
+    } catch (_) {}
+
+    try {
+        el.click();
+        return true;
+    } catch (e) {
+        console.error('[WEB4] Button click failed:', e);
+        return false;
+    }
+}
+
 if (isFirefoxWEB4PaymentCalculateFare) {
- var calculateFareBtn = null;
- var web4FareRetrySuccess = false;
- var fareTry = 0;
- var web4FareRetryLimit = 20;
+    var calculateFareBtn = null;
+    var web4FareRetrySuccess = false;
+    var fareTry = 0;
+    var web4FareRetryLimit = 20;
 
- while (!web4FareRetrySuccess && fareTry < web4FareRetryLimit) {
-     calculateFareBtn = null;
-     for (var fareButtonWait = 0; fareButtonWait < 60; fareButtonWait++) {
-         calculateFareBtn = Array.from(document.querySelectorAll('button.btn-calc-fare')).find(function(b) {
-             var text = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-             return text.includes('calculate fare') && b.getClientRects().length > 0 && isButtonClickable(b);
-         });
-         if (calculateFareBtn) break;
-         await new Promise(function(resolve) { setTimeout(resolve, 1500); });
-     }
-     if (!calculateFareBtn) {
-         return { success: false, error: 'WEB4: Calculate Fare button nahi mila ya enabled nahi hua.', logs: diagnosticLogs };
-     }
-     calculateFareBtn.scrollIntoView({ behavior: 'instant', block: 'center' });
-     await new Promise(function(resolve) { setTimeout(resolve, 500); });
-     fareTry++;
-     diagnosticLogs.push('WEB4: Calculate Fare actual click attempt ' + fareTry + '/' + web4FareRetryLimit);
-     calculateFareBtn.click();
+    function isWeb4FareBtnReady(btn) {
+        if (!btn || !btn.isConnected) return false;
+        if (btn.disabled === true) return false;
+        if (String(btn.getAttribute('aria-disabled') || '').toLowerCase() === 'true') return false;
+        if (btn.classList && btn.classList.contains('disabled')) return false;
+        var st = window.getComputedStyle(btn);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+        var rect = btn.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
 
-     var fareResponseDetected = false;
-     for (var fareWait = 0; fareWait < 360; fareWait++) {
-         await new Promise(function(resolve) { setTimeout(resolve, 500); });
-         var currentFareButton = Array.from(document.querySelectorAll('button.btn-calc-fare')).find(function(b) {
-             return b.getClientRects().length > 0 && isButtonClickable(b);
-         });
-         var currentFareText = document.body.innerText || '';
-         var reviewDetected = /\bbooking\s+review\b/i.test(currentFareText);
-         if (reviewDetected && !currentFareButton) {
-             web4FareRetrySuccess = true;
-             fareResponseDetected = true;
-             diagnosticLogs.push('WEB4: Calculate Fare click verified. Review page confirmed.');
-             break;
-         }
-         var fareToastError = getWEB4ToastError();
-         if (fareToastError) {
-             diagnosticLogs.push('WEB4 Calculate Fare error: ' + fareToastError);
-             var fareErrorLabel = /high load/i.test(fareToastError) ? 'HIGHLOAD' : 'UNABLE TO PROCESS';
-             await liveProgress(
-                 'BOOKING RETRY',
-                 fareErrorLabel + ' ERROR: (RETRY ' + fareTry + ' / ' + web4FareRetryLimit + ')',
-                 20
-             );
-             closeAnyIRCTCErrors();
-             if (fareTry < web4FareRetryLimit) {
-                 await new Promise(function(resolve) { setTimeout(resolve, 3000); });
-             }
-             fareResponseDetected = true;
-             break;
-         }
-     }
-     if (web4FareRetrySuccess) break;
-     if (!fareResponseDetected) {
-         return { success: false, error: 'WEB4: Calculate Fare click ke baad 180 seconds tak page response nahi mila.', logs: diagnosticLogs };
-     }
- } 
+    function findWeb4CalculateFareBtn() {
+        var candidates = Array.from(
+            document.querySelectorAll('button.btn-calc-fare, button[class*="calc-fare" i], button, a, [role="button"]')
+        );
+        return candidates.find(function(b) {
+            if (!isWeb4FareBtnReady(b)) return false;
+            var text = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+            return text.includes('calculate fare') || text.includes('calc fare');
+        }) || null;
+    }
 
- if (!web4FareRetrySuccess) {
-     return {
-         success: false,
-         error: 'WEB4: Calculate Fare failed after ' + web4FareRetryLimit + ' retries.',
-         logs: diagnosticLogs
-     };
- }
+    function clickWeb4FareBtn(btn) {
+        try { btn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+        try {
+            var r = btn.getBoundingClientRect();
+            var cx = r.left + r.width / 2;
+            var cy = r.top + r.height / 2;
+            btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+            btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+            btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+        } catch (_) {}
+        try { btn.click(); } catch (__) {}
+    }
+
+    while (!web4FareRetrySuccess && fareTry < web4FareRetryLimit) {
+        calculateFareBtn = null;
+        for (var fareButtonWait = 0; fareButtonWait < 40; fareButtonWait++) {
+            calculateFareBtn = findWeb4CalculateFareBtn();
+            if (calculateFareBtn) break;
+            await new Promise(function(resolve) { setTimeout(resolve, 500); });
+        }
+
+        if (!calculateFareBtn) {
+            return { success: false, error: 'WEB4: Calculate Fare button nahi mila ya enabled nahi hua.', logs: diagnosticLogs };
+        }
+
+        await new Promise(function(resolve) { setTimeout(resolve, 300); });
+        fareTry++;
+        diagnosticLogs.push('WEB4: Calculate Fare actual click attempt ' + fareTry + '/' + web4FareRetryLimit);
+        clickWeb4FareBtn(calculateFareBtn);
+
+        var fareResponseDetected = false;
+        for (var fareWait = 0; fareWait < 360; fareWait++) {
+            await new Promise(function(resolve) { setTimeout(resolve, 400); });
+            var currentFareButton = findWeb4CalculateFareBtn();
+            var currentFareText = String(
+                (document.body && (document.body.innerText || document.body.textContent)) || ''
+            ).replace(/\s+/g, ' ');
+
+            var hasContinueToPaymentBtn = Array.from(
+                document.querySelectorAll('button, a, [role="button"], input[type="submit"]')
+            ).some(function(b) {
+                var bt = (b.innerText || b.textContent || b.value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                return (
+                    bt.indexOf('continue to payment') !== -1 ||
+                    bt.indexOf('proceed to payment') !== -1 ||
+                    bt.indexOf('continue') !== -1 ||
+                    bt.indexOf('proceed') !== -1
+                );
+            });
+
+            var reviewDetected =
+                /\breview\s+your\s+booking\b|\bbooking\s+review\b|\breview\s+journey\b|\bpayable\s+amount\b/i.test(currentFareText) ||
+                hasContinueToPaymentBtn;
+
+            if (reviewDetected) {
+                try {
+                    window.scrollTo({ top: document.body.scrollHeight, behavior: 'auto' });
+                } catch (_) {}
+                await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                web4FareRetrySuccess = true;
+                fareResponseDetected = true;
+                diagnosticLogs.push('WEB4: Review your booking page detected. Moving to Continue to Payment.');
+                break;
+            }
+
+            var fareToastError = getWEB4ToastError();
+            if (fareToastError) {
+                diagnosticLogs.push('WEB4 Calculate Fare error: ' + fareToastError);
+                var fareErrorLabel = /high load/i.test(fareToastError) ? 'HIGHLOAD' : 'UNABLE TO PROCESS';
+                await liveProgress(
+                    'BOOKING RETRY',
+                    fareErrorLabel + ' ERROR: (RETRY ' + fareTry + ' / ' + web4FareRetryLimit + ')',
+                    20
+                );
+                closeAnyIRCTCErrors();
+                if (fareTry < web4FareRetryLimit) {
+                    await new Promise(function(resolve) { setTimeout(resolve, 2500); });
+                }
+                fareResponseDetected = true;
+                break;
+            }
+        }
+
+        if (web4FareRetrySuccess) break;
+        if (!fareResponseDetected) {
+            return { success: false, error: 'WEB4: Calculate Fare click ke baad 180 seconds tak page response nahi mila.', logs: diagnosticLogs };
+        }
+    }
+
+    if (!web4FareRetrySuccess) {
+        return {
+            success: false,
+            error: 'WEB4: Calculate Fare failed after ' + web4FareRetryLimit + ' retries.',
+            logs: diagnosticLogs
+        };
+    }
+
 } else {
  var anyPaymentChecked = Array.from(document.querySelectorAll('input[type="radio"]')).some(function(r) { return r.checked; });
  if (!anyPaymentChecked) {
@@ -4307,8 +5027,14 @@ if (wlMatch) {
 var isWEB4SecondContinue =
     String(payload.browserType || '').trim().toUpperCase() === 'WEB4';
 
-continueBtn2.click();
-diagnosticLogs.push("Second Continue button clicked.");
+var targetCont2 = isWEB4SecondContinue ? (findWeb4ContinueToPaymentBtn() || continueBtn2) : continueBtn2;
+if (isWEB4SecondContinue) {
+    clickWeb4ElementReal(targetCont2);
+    diagnosticLogs.push("WEB4: Continue to Payment button clicked.");
+} else {
+    targetCont2.click();
+    diagnosticLogs.push("Second Continue button clicked.");
+}
 
 // SECOND CONTINUE RETRY - MAXIMUM 20 RETRIES
 var secondRetry = 0;
@@ -4371,9 +5097,12 @@ if (
         await new Promise(function(r) { setTimeout(r, 2000); });
         closeAnyIRCTCErrors();
 
-        var retryBtn2 = findContinueButton(isWEB4SecondContinue);
+        var retryBtn2 = isWEB4SecondContinue
+            ? (findWeb4ContinueToPaymentBtn() || findContinueButton(isWEB4SecondContinue))
+            : findContinueButton(isWEB4SecondContinue);
         if (retryBtn2) {
-            retryBtn2.click();
+            if (isWEB4SecondContinue) clickWeb4ElementReal(retryBtn2);
+            else retryBtn2.click();
             diagnosticLogs.push("Second Continue retry click successful: " + secondRetry + "/" + secondRetryLimit);
         } else {
             diagnosticLogs.push("Second Continue button not ready yet; will retry on next cycle.");
@@ -4399,9 +5128,12 @@ if (
     }
 
     // Agar abhi bhi Review page par Continue button dikh raha hai aur processing nahi chal rahi, to retry click karein
-    var stillOnReviewBtn = findContinueButton(isWEB4SecondContinue);
+    var stillOnReviewBtn = isWEB4SecondContinue
+        ? (findWeb4ContinueToPaymentBtn() || findContinueButton(isWEB4SecondContinue))
+        : findContinueButton(isWEB4SecondContinue);
     if (stillOnReviewBtn && secondWaitCycles % 10 === 0) {
-        stillOnReviewBtn.click();
+        if (isWEB4SecondContinue) clickWeb4ElementReal(stillOnReviewBtn);
+        else stillOnReviewBtn.click();
         diagnosticLogs.push("Second Continue re-clicked (waiting for payment page).");
     }
 }
@@ -4498,14 +5230,23 @@ if (
                 return rect.width > 0 && rect.height > 0;
             }
 
-            function findProviderOnScreen(targetProvName, targetWeb4Name) {
+           function findProviderOnScreen(targetProvName, targetWeb4Name) {
                 if (!targetProvName) return null;
                 if (isFirefoxWEB4Payment) {
-                    return Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
-                        if (!isUsableProviderElement(btn)) return false;
-                        return String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === targetWeb4Name.toUpperCase();
-                    }) || null;
-                }
+    var wantedName = String(targetWeb4Name || targetProvName || '')
+        .trim().toUpperCase();
+
+    return Array.from(
+        document.querySelectorAll('button.pm-chip[role="radio"]')
+    ).find(function(btn) {
+        if (!isWeb4ElVisibleAndEnabled(btn)) return false;
+
+        var name = btn.querySelector('.pm-chip-name');
+
+        return name &&
+            name.textContent.trim().toUpperCase() === wantedName;
+    }) || null;
+}
                 var els = Array.from(
                     document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type, button, a, label, span, div')
                 );
@@ -4528,8 +5269,23 @@ if (
 
             function isPaymentProviderListLoaded() {
                 if (isFirefoxWEB4Payment) {
-                    return Array.from(document.querySelectorAll('button.bank-card[aria-label]')).some(function(btn) {
-                        return isUsableProviderElement(btn);
+                    var hasBankCard4 = Array.from(document.querySelectorAll('button.pm-chip[role="radio"]')).some(function(btn) {
+                        return isWeb4ElVisibleAndEnabled(btn);
+                    });
+                    if (hasBankCard4) return true;
+
+                    var hasPayBook4 = Array.from(document.querySelectorAll('button, a, [role="button"]')).some(function(button) {
+                        if (!isWeb4ElVisibleAndEnabled(button)) return false;
+                        var text = String(button.innerText || button.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                        return text.indexOf('pay & book') !== -1 || text.indexOf('make payment') !== -1;
+                    });
+                    if (hasPayBook4) return true;
+
+                    var els4 = Array.from(document.querySelectorAll('button, a, div, span, label, [role="button"]'));
+                    return els4.some(function(el) {
+                        if (!isWeb4ElVisibleAndEnabled(el)) return false;
+                        var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                        return txt.length > 0 && txt.length <= 50 && /PAYTM|PHONEPE|RAZORPAY|PAYU|UPI|BHIM|IPAY|AMAZON/.test(txt);
                     });
                 }
                 var hasPayAndBook = Array.from(document.querySelectorAll('button, a, [role="button"]')).some(function(button) {
@@ -4595,22 +5351,36 @@ if (
             }
 
             try { providerElement.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
-            providerElement.click();
-            await new Promise(function(resolve) { setTimeout(resolve, 50); });
+            try { providerElement.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+            if (isFirefoxWEB4Payment) {
+                clickWeb4ElementReal(providerElement);
+            } else {
+                providerElement.click();
+            }
+            await new Promise(function(resolve) { setTimeout(resolve, 150); });
 
             if (isFirefoxWEB4Payment) {
                 var web4SelectionConfirmed = false;
-                var web4SelectionDeadline = Date.now() + 5000;
+                var web4SelectionDeadline = Date.now() + 3000;
                 while (Date.now() < web4SelectionDeadline) {
-                    if (providerElement && providerElement.isConnected && String(providerElement.getAttribute('aria-pressed') || '').toLowerCase() === 'true') {
-                        web4SelectionConfirmed = true;
-                        break;
+                    if (providerElement && providerElement.isConnected) {
+                        var ariaCheckedVal = String(providerElement.getAttribute('aria-checked') || '').toLowerCase();
+                        var ariaPressedVal = String(providerElement.getAttribute('aria-pressed') || '').toLowerCase();
+                        var clsVal = String(providerElement.className || '').toLowerCase();
+                        if (
+                            ariaCheckedVal === 'true' ||
+                            ariaPressedVal === 'true' ||
+                            /\b(active|selected|checked|pm-chip-selected)\b/.test(clsVal)
+                        ) {
+                            web4SelectionConfirmed = true;
+                            break;
+                        }
                     }
-                    await new Promise(function(resolve) { setTimeout(resolve, 200); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 150); });
                 }
-                if (!web4SelectionConfirmed) {
-                    throw new Error('WEB4: ' + web4PaymentAlt + ' click hua, lekin selection confirm nahi hua.');
-                }
+                diagnosticLogs.push(
+                    'WEB4: Alternative/Selected provider [' + activeWeb4PaymentAlt + '] clicked (confirmed=' + web4SelectionConfirmed + ').'
+                );
             }
 
             var payAndBookBtn = null;
@@ -4626,11 +5396,10 @@ if (
                     }
                 }
                 var wantedProvider = String(activeProviderName || '').replace(/\s+/g, ' ').trim().toUpperCase();
-             var retryProvider = isFirefoxWEB4Payment
-                 ? Array.from(document.querySelectorAll('button.bank-card[aria-label]')).find(function(btn) {
-                     return btn && btn.isConnected && btn.offsetParent !== null && !btn.disabled &&
-                            String(btn.getAttribute('aria-label') || '').trim().toUpperCase() === activeWeb4PaymentAlt.toUpperCase();
-                 })
+             
+var retryProvider = isFirefoxWEB4Payment
+    ? findProviderOnScreen(activeProviderName, activeWeb4PaymentAlt)
+
                  : Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type')).find(function(el) {
                      if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
                      var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -4655,12 +5424,22 @@ if (
                 var payBookDeadline = Date.now() + 180000;
                 payAndBookBtn = null;
                 while (Date.now() < payBookDeadline) {
-                    payAndBookBtn = Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(button) {
-                        if (!button || !button.isConnected || button.offsetParent === null || button.disabled === true) return false;
-                        if (String(button.getAttribute('aria-disabled') || '').trim().toLowerCase() === 'true') return false;
-                        var text = String(button.innerText || button.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                        return text.indexOf('pay & book') !== -1 || text.indexOf('make payment') !== -1;
-                    });
+    
+payAndBookBtn = isFirefoxWEB4Payment
+    ? document.querySelector('button.bs-pay-btn')
+    : Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(button) {
+        if (!button || !button.isConnected || button.offsetParent === null ||
+            button.disabled === true ||
+            String(button.getAttribute('aria-disabled') || '').toLowerCase() === 'true') {
+            return false;
+        }
+
+        var text = String(button.innerText || button.textContent || '')
+            .replace(/\s+/g, ' ').trim().toLowerCase();
+
+        return text.includes('pay & book') || text.includes('make payment');
+    });
+
                     if (payAndBookBtn) break;
                     await new Promise(function(resolve) { setTimeout(resolve, 250); });
                 }
@@ -4669,8 +5448,12 @@ if (
                     return { success: false, error: 'Pay & Book button nahi mila.', logs: diagnosticLogs };
                 }
 
-                try { payAndBookBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
-                payAndBookBtn.click();
+                if (isFirefoxWEB4Payment) {
+                    clickWeb4ElementReal(payAndBookBtn);
+                } else {
+                    try { payAndBookBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                    payAndBookBtn.click();
+                }
                 diagnosticLogs.push("Pay & Book click sent. Checking payment page...");
 
                 var payBookRetryAlreadyCounted = false;
@@ -4769,8 +5552,26 @@ if (
         throw new Error(`[${this.browserType}] External browser page available nahi hai.`);
     }
 
+    const ensurePageFunction = async (fnName, handler) => {
+        try {
+            const alreadyExists = await this.page.evaluate((name) => {
+                return typeof globalThis[name] === 'function' || typeof window[name] === 'function';
+            }, fnName);
+            if (alreadyExists) return;
+        } catch (_) {}
+
+        try {
+            await this.page.exposeFunction(fnName, handler);
+        } catch (err) {
+            const msg = String(err && err.message ? err.message : err);
+            if (!/already exists/i.test(msg)) {
+                throw err;
+            }
+        }
+    };
+
     if (this._wlConfirmationBridgePage !== this.page) {
-        await this.page.exposeFunction('__bossRequestWLDecision', async (wlNumber) => {
+        await ensurePageFunction('__bossRequestWLDecision', async (wlNumber) => {
             if (!this.qrCallbacks || typeof this.qrCallbacks.requestWLDecision !== 'function') return 'cancel';
             try {
                 const decision = await this.qrCallbacks.requestWLDecision(wlNumber);
@@ -4783,14 +5584,14 @@ if (
     }
 
     if (this._bookingProgressBridgePage !== this.page) {
-        await this.page.exposeFunction('__bossSendProgress', (step, message, percentage) => {
+        await ensurePageFunction('__bossSendProgress', (step, message, percentage) => {
             try { this.sendBookingStatus(message, step, percentage); } catch (_) {}
         });
         this._bookingProgressBridgePage = this.page;
     }
 
     if (this._avlFareBridgePage !== this.page) {
-        await this.page.exposeFunction('__bossSendAvlFare', (availability, fare) => {
+        await ensurePageFunction('__bossSendAvlFare', (availability, fare) => {
             try {
                 if (fare && fare !== '--') bookingData.realFare = String(fare).replace(/[^\d.]/g, '');
                 this.sendAvailabilityFare(availability, fare);
@@ -4812,7 +5613,7 @@ if (
                 .test(errorMessage);
         if (!navigationContextLost) throw automationEvalError;
 
-        this.sendBookingStatus('VERIFYING PAYMENT PAGE...', 'Payment page load hone ka wait ho raha hai...', 75);
+        this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
         let paymentPageState = null;
 
         const primaryExpectedPayment = String(
@@ -4968,7 +5769,7 @@ if (
 
                 // Agar kuch waits ke baad primary payment ka QR nahi aaya aur altPayment alag set hai, to activeExpectedPayment switch karein
                 if (
-                    i === 25 &&
+                    i === 2 &&
                     altExpectedPayment &&
                     altExpectedPayment !== activeExpectedPayment
                 ) {
@@ -5288,8 +6089,30 @@ await this.checkPreLoginAvailabilityFromUI(bookingData);
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
 this.page.on('response', tokenResponseHandler);
+
 // EXISTING AUTO LOGIN / SESSION CHECK
 await this.autoLogin(username, password);
+
+// STRICT POST-LOGIN GATE: Jab tak login form band na ho, From/To/Date fill nahi hoga
+await this.page.waitForFunction(() => {
+    const isVisible = (el) => {
+        if (!el || !el.isConnected) return false;
+        const st = window.getComputedStyle(el);
+        return (
+            st.display !== 'none' &&
+            st.visibility !== 'hidden' &&
+            Number(st.opacity) !== 0 &&
+            el.getClientRects().length > 0
+        );
+    };
+    const loginStillOpen = Array.from(
+        document.querySelectorAll('input[formcontrolname="userid"], input[formcontrolname="password"]')
+    ).some(isVisible);
+    return !loginStillOpen;
+}, {
+    timeout: 30000,
+    polling: 250
+});
 
 try {
     console.log('[API] Starting complete booking sequence flow...');
@@ -5360,15 +6183,24 @@ if (
     );
 }
 console.log('[QR] Waiting for payment page to load...');
-var paymentValue = String(
-    stepResult?.paymentMethod ||
-    bookingData.payment ||
-    bookingData.paymentType ||
-    bookingData.paymentMethod ||
+var rawAltPay = String(
     bookingData.altPayment ||
     bookingData.alternativePayment ||
     ''
 ).trim().toUpperCase();
+
+var rawPrimaryPay = String(
+    bookingData.payment ||
+    bookingData.paymentType ||
+    bookingData.paymentMethod ||
+    ''
+).trim().toUpperCase();
+
+var paymentValue = String(
+    stepResult?.paymentMethod ||
+    (rawAltPay && rawPrimaryPay && rawAltPay !== rawPrimaryPay ? rawAltPay : (rawPrimaryPay || rawAltPay))
+).trim().toUpperCase();
+
 var qrSelector = null;
 if (paymentValue.startsWith('PAYTM')) {
     qrSelector = 'img[data-key="qr-code"]';
@@ -6119,6 +6951,12 @@ const qrPayload = {
         qrPopupError.message
     );
 }
+this.sendBookingStatus(
+    'WAITING FOR QR CODE...',
+    'WAITING FOR QR CODE...',
+    78
+);
+await new Promise(resolve => setTimeout(resolve, 400));
 this.sendBookingStatus(
     'SCAN & PAY',
     'SCAN & PAY',

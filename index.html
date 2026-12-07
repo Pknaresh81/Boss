@@ -1212,9 +1212,9 @@ body {
                                 </label>
 
                                 <select id="inp-alt-pay"
-                                        class="w-full bg-slate-50 border border-slate-300 rounded p-2 text-slate-800">
-                                    <option value="">Alternative Payment</option>
-                                </select>
+        class="w-full bg-slate-50 border border-slate-300 rounded p-2 text-slate-800">
+    <option value="" disabled selected hidden>Alternative Payment</option>
+</select>
 
                             </div>
 
@@ -3392,7 +3392,7 @@ function renderPayments() {
     if (altDropEl) {
         const currentAlt = altDropEl.value;
         altDropEl.innerHTML =
-            `<option value="">Alternative Payment</option>` +
+            `<option value="" disabled ${!currentAlt ? 'selected' : ''} hidden>Alternative Payment</option>` +
             paymentMethods.map(p => `
                 <option value="${escapeAttribute(p)}">${escapeHtml(p)}</option>
             `).join("");
