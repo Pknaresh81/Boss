@@ -543,13 +543,7 @@ async typeHumanLike(page, selector, text, {
         throw new Error(`Element not found for selector: ${selector}`);
     }
 
-    await page.evaluate((sel) => {
-        const input = document.querySelector(sel);
-        if (!input) return;
-        input.scrollIntoView({ block: 'center', inline: 'center' });
-        input.focus();
-    }, selector);
-
+    await elementHandle.click();
     await elementHandle.focus();
 
     // Existing value clean aur reliable tareeke se clear karein
@@ -632,6 +626,45 @@ async autoLogin(username, password) {
     console.log(
         `[AUTO LOGIN ${this.browserType}] IRCTC page loaded.`
     );
+
+    // WAIT UNTIL PAGE IS LOADED AND LOGIN / STATION FIELDS ARE ACTUALLY VISIBLE
+    await this.page.waitForFunction((isWeb4) => {
+        const isVisible = (el) => {
+            if (!el || !el.isConnected) return false;
+            const st = window.getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) {
+                return false;
+            }
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && el.getClientRects().length > 0;
+        };
+
+        const bodyTextLen = String((document.body && (document.body.innerText || document.body.textContent)) || '').trim().length;
+        if (bodyTextLen === 0) return false;
+
+        const hasLoginInput = Array.from(
+            document.querySelectorAll('input[formcontrolname="userid"], input[formcontrolname="password"]')
+        ).some(isVisible);
+
+        const hasLoginTrigger = Array.from(
+            document.querySelectorAll('button, a, [role="button"]')
+        ).some((el) => {
+            if (!isVisible(el)) return false;
+            const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+            return isWeb4
+                ? (txt === 'LOGIN' || txt === 'SIGN IN')
+                : (txt === 'LOGIN / REGISTER' || txt === 'LOGIN' || txt === 'SIGN IN');
+        });
+
+        const hasStationOrDateField = Array.from(
+            document.querySelectorAll('p-autocomplete input, input[placeholder*="From" i], input[placeholder*="To" i], p-calendar input, p-calendar button, [role="combobox"][aria-label*="From" i], [role="combobox"][aria-label*="To" i]')
+        ).some(isVisible);
+
+        return hasLoginInput || hasLoginTrigger || hasStationOrDateField;
+    }, {
+        timeout: 0,
+        polling: 300
+    }, isFirefoxWEB4);
 
     // BOSS - PERMANENT POPUP MONITOR
     // WEB / WEB2 / WEB3 = ENGLISH POPUP
@@ -1032,35 +1065,6 @@ async autoLogin(username, password) {
 
     const usernameSelector = 'input[formcontrolname="userid"]';
     const passwordSelector = 'input[formcontrolname="password"]';
-
-    // STRICT GUARD: Page load khatam hone aur login form (userid + password) visible hone tak wait karo
-    await this.page.waitForFunction(() => {
-        const isVisible = (el) => {
-            if (!el || !el.isConnected) return false;
-            const st = window.getComputedStyle(el);
-            return (
-                st.display !== 'none' &&
-                st.visibility !== 'hidden' &&
-                Number(st.opacity) !== 0 &&
-                el.getClientRects().length > 0
-            );
-        };
-
-        const spinnerVisible = Array.from(
-            document.querySelectorAll(
-                '.loading, .loader, .spinner, .fa-spinner, .ngx-spinner-overlay, .ngx-spinner, .pi-spinner, mat-progress-spinner, mat-spinner, [role="progressbar"], [aria-busy="true"]'
-            )
-        ).some(isVisible);
-
-        if (spinnerVisible) return false;
-
-        const uInp = document.querySelector('input[formcontrolname="userid"]');
-        const pInp = document.querySelector('input[formcontrolname="password"]');
-        return Boolean(uInp && pInp && isVisible(uInp) && isVisible(pInp) && !uInp.disabled && !pInp.disabled);
-    }, {
-        timeout: 60000,
-        polling: 250
-    });
 
     // USERNAME - LETTER BY LETTER HUMAN-LIKE TYPING
     await this.page.waitForSelector(usernameSelector, {
@@ -6089,30 +6093,8 @@ await this.checkPreLoginAvailabilityFromUI(bookingData);
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
 this.page.on('response', tokenResponseHandler);
-
 // EXISTING AUTO LOGIN / SESSION CHECK
 await this.autoLogin(username, password);
-
-// STRICT POST-LOGIN GATE: Jab tak login form band na ho, From/To/Date fill nahi hoga
-await this.page.waitForFunction(() => {
-    const isVisible = (el) => {
-        if (!el || !el.isConnected) return false;
-        const st = window.getComputedStyle(el);
-        return (
-            st.display !== 'none' &&
-            st.visibility !== 'hidden' &&
-            Number(st.opacity) !== 0 &&
-            el.getClientRects().length > 0
-        );
-    };
-    const loginStillOpen = Array.from(
-        document.querySelectorAll('input[formcontrolname="userid"], input[formcontrolname="password"]')
-    ).some(isVisible);
-    return !loginStillOpen;
-}, {
-    timeout: 30000,
-    polling: 250
-});
 
 try {
     console.log('[API] Starting complete booking sequence flow...');
