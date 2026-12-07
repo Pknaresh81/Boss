@@ -666,6 +666,8 @@ async autoLogin(username, password) {
         polling: 300
     }, isFirefoxWEB4);
 
+    await this.delay(2500);
+
     // BOSS - PERMANENT POPUP MONITOR
     // WEB / WEB2 / WEB3 = ENGLISH POPUP
     // WEB4 = VIGILANCE POPUP
@@ -1024,6 +1026,7 @@ async autoLogin(username, password) {
                 );
 
                 await loginTarget.click();
+                await this.delay(1000);
 
                 console.log(
                     `[AUTO LOGIN ${this.browserType}] LOGIN / REGISTER clicked.`
