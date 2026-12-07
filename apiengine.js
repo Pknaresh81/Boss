@@ -3357,23 +3357,45 @@ if (isFirefoxWEB4DateFlow) {
                                     return !hasOther;
                                 };
 
+var isBoxActuallyVisible = function(el) {
+                                    if (!el || !el.isConnected) return false;
+                                    var st = window.getComputedStyle(el);
+                                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                                    var r = el.getBoundingClientRect();
+                                    return r.width > 0 && r.height > 0;
+                                };
+
                                 var findExactDateBoxInCard = function(card) {
                                     if (!card || !card.isConnected) return null;
                                     var dayNum = parseInt(targetDay, 10);
-                                    if (isNaN(dayNum)) return null;
-                                    var dateRegex = new RegExp('(^|[^0-9])0?' + dayNum + '\\s+' + targetMonth + '(\\b|$)', 'i');
-                                    var avlRegex = /\b(AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT\s+AVAILABLE)\b/i;
+                                    var dateRegex = (!isNaN(dayNum) && targetMonth)
+                                        ? new RegExp('(^|[^0-9])0?' + dayNum + '\\s*' + targetMonth + '(\\b|$)', 'i')
+                                        : null;
+                                    var avlRegex = /(AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT\s*AVAILABLE)/i;
 
-                                    var dateCandidates = Array.from(card.querySelectorAll('div, td, span, button, a'));
-                                    dateCandidates.sort(function(a, b) {
+                                    var dateBoxes = Array.from(
+                                        card.querySelectorAll('div.avl-date, div.pre-avl, div.box-avl, td, div.ng-star-inserted, span, button, a, label')
+                                    ).filter(function(el) {
+                                        if (!isBoxActuallyVisible(el)) return false;
+                                        if (el.querySelectorAll('div.avl-date, div.pre-avl, div.box-avl').length > 0) return false;
+                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                        return txt.length > 0 && txt.length <= 140 && avlRegex.test(txt);
+                                    });
+
+                                    if (dateBoxes.length === 0) return null;
+
+                                    if (dateRegex) {
+                                        var exactDayBox = dateBoxes.find(function(el) {
+                                            var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                            return dateRegex.test(txt);
+                                        });
+                                        if (exactDayBox) return exactDayBox;
+                                    }
+
+                                    dateBoxes.sort(function(a, b) {
                                         return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
                                     });
-                                    return dateCandidates.find(function(el) {
-                                        if (!el || !el.isConnected || el.offsetParent === null) return false;
-                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                                        if (!txt || txt.length > 90) return false;
-                                        return dateRegex.test(txt) && avlRegex.test(txt);
-                                    }) || null;
+                                    return dateBoxes[0] || null;
                                 };
 
                                 var clickClassToReExpandDateCard = function(card) {
@@ -3382,13 +3404,13 @@ if (isFirefoxWEB4DateFlow) {
                                     var cMatch = null;
                                     for (var ci2 = 0; ci2 < cCandidates.length; ci2++) {
                                         var cel = cCandidates[ci2];
-                                        if (!cel || !cel.isConnected || cel.offsetParent === null) continue;
+                                        if (!cel || !cel.isConnected || !isBoxActuallyVisible(cel)) continue;
                                         var ctxt = (cel.innerText || cel.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
                                         if (!ctxt || ctxt.length > 80) continue;
                                         if (!hasOnlyTargetClassCode(ctxt)) continue;
 
                                         var smaller = cCandidates.some(function(ch) {
-                                            if (ch === cel || !cel.contains(ch) || ch.offsetParent === null) return false;
+                                            if (ch === cel || !cel.contains(ch) || !isBoxActuallyVisible(ch)) return false;
                                             var cht = (ch.innerText || ch.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
                                             return hasOnlyTargetClassCode(cht) && cht.length <= 80;
                                         });
@@ -3412,8 +3434,8 @@ if (isFirefoxWEB4DateFlow) {
                                     return true;
                                 };
 
-                                // Date of Journey card select + error retry + hide hone par class click se re-expand (max 20 retries)
-                                var dateSelectRetryLimit = 20;
+                                // Date of Journey card select + error retry (max 15 retries)
+                                var dateSelectRetryLimit = 15;
                                 for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
                                     detectAndCloseIRCTCError();
                                     if (isLoaderActiveNow()) {
@@ -3422,23 +3444,22 @@ if (isFirefoxWEB4DateFlow) {
 
                                     targetCard = findFreshTrainCard() || targetCard;
                                     if (!targetCard) {
-                                        await new Promise(function(r) { setTimeout(r, 300); });
+                                        await new Promise(function(r) { setTimeout(r, 250); });
                                         continue;
                                     }
 
                                     var exactDateElement = findExactDateBoxInCard(targetCard);
 
-                                    // Agar 5-7 retry ke baad date card hide ho gaya hai -> class par click karke expand karo
                                     if (!exactDateElement) {
-                                        diagnosticLogs.push('Date card hidden -> class ' + targetClass + ' par click karke expand kar rahe hain (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+                                        diagnosticLogs.push('Date card not visible -> class ' + targetClass + ' click kar rahe hain (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
                                         await liveProgress('JOURNEY DATE RETRY', 'DATE CARD EXPAND RETRY: (' + (dTry + 1) + ' / ' + dateSelectRetryLimit + ')', 35);
                                         clickClassToReExpandDateCard(targetCard);
 
-                                        await new Promise(function(r) { setTimeout(r, 150); });
+                                        await new Promise(function(r) { setTimeout(r, 200); });
                                         if (isLoaderActiveNow()) {
                                             await waitLoaderFinish();
                                         } else {
-                                            for (var w = 0; w < 8; w++) {
+                                            for (var w = 0; w < 6; w++) {
                                                 if (isLoaderActiveNow()) { await waitLoaderFinish(); break; }
                                                 targetCard = findFreshTrainCard() || targetCard;
                                                 if (findExactDateBoxInCard(targetCard)) break;
@@ -3451,23 +3472,23 @@ if (isFirefoxWEB4DateFlow) {
 
                                     if (!exactDateElement) {
                                         diagnosticLogs.push("Journey date NOT found yet: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
-                                        await new Promise(function(r) { setTimeout(r, 400); });
+                                        await new Promise(function(r) { setTimeout(r, 350); });
                                         continue;
                                     }
 
-                                    // Date card mil gaya -> click karo
-                                    try { exactDateElement.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+                                    var clickableDateEl = exactDateElement.closest('div.avl-date, div.pre-avl, div.box-avl, td, button, a') || exactDateElement;
+                                    try { clickableDateEl.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
                                     await new Promise(function(r) { setTimeout(r, 100); });
-                                    exactDateElement.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-                                    try { exactDateElement.click(); } catch (_) {}
+                                    try {
+                                        clickableDateEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                                    } catch (_) {}
+                                    try { clickableDateEl.click(); } catch (_) {}
 
-                                    // Click ke baad Please Wait loader aaye to hatne ka wait karo
-                                    await new Promise(function(r) { setTimeout(r, 150); });
+                                    await new Promise(function(r) { setTimeout(r, 200); });
                                     if (isLoaderActiveNow()) {
                                         await waitLoaderFinish();
                                     }
 
-                                    // Check karo ki date card click ke baad High Load / Unable to process error aaya kya
                                     var dateClickErr = detectAndCloseIRCTCError();
                                     if (dateClickErr) {
                                         var isHl = /high load/i.test(dateClickErr);
@@ -3477,14 +3498,7 @@ if (isFirefoxWEB4DateFlow) {
                                             36
                                         );
                                         diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
-                                        await new Promise(function(r) { setTimeout(r, 800); });
-                                        continue;
-                                    }
-
-                                    // Confirm karo ki click ke baad bhi date card visible hai (hide nahi hua)
-                                    targetCard = findFreshTrainCard() || targetCard;
-                                    if (!findExactDateBoxInCard(targetCard)) {
-                                        diagnosticLogs.push('Date card select ke baad hide ho gaya -> agle cycle me class se expand karega (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+                                        await new Promise(function(r) { setTimeout(r, 600); });
                                         continue;
                                     }
 
@@ -3506,81 +3520,81 @@ if (isFirefoxWEB4DateFlow) {
                                         }
                                     } catch (_) {}
 
-                                    await new Promise(function(r) { setTimeout(r, 400); });
+                                    await new Promise(function(r) { setTimeout(r, 300); });
                                     break;
                                 }
                             }
                         }
-                    } catch (dateError) {
-                        journeyDateSelected = false;
-                        diagnosticLogs.push("Date selector error: " + (dateError.message || dateError));
-                    }
+                        } catch (dateError) {
+                            journeyDateSelected = false;
+                            diagnosticLogs.push("Date selector error: " + (dateError.message || dateError));
+                        }
 
-                    if (!journeyDateSelected) {
-                        journeyDateMissingRetries++;
-                        diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/20');
-                        classSelectionCompleted = false;
-                        targetCard = null;
-                        matchedClassBox = null;
-                        attempts++;
-                        if (journeyDateMissingRetries >= 20) {
-                            diagnosticLogs.push('STOP: Journey date missing hone par 20 retries complete.');
+                        if (!journeyDateSelected) {
+                            journeyDateMissingRetries++;
+                            diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/20');
+                            classSelectionCompleted = false;
+                            targetCard = null;
+                            matchedClassBox = null;
+                            attempts++;
+                            if (journeyDateMissingRetries >= 20) {
+                                diagnosticLogs.push('STOP: Journey date missing hone par 20 retries complete.');
+                                break;
+                            }
+                            await new Promise(function(resolve) { setTimeout(resolve, 1500); });
+                            continue;
+                        }
+
+                        if (!classSelectionCompleted) {
+                            diagnosticLogs.push("SAFETY: Book Now blocked because class selection is not completed.");
+                            await new Promise(function(r) { setTimeout(r, 500); });
+                            attempts++;
+                            continue;
+                        }
+
+                        diagnosticLogs.push("Class selection confirmed. Book Now is now allowed.");
+                        if (
+                            String(payload.browserType || '').trim().toUpperCase() === 'WEB4' &&
+                            bookNowClicked
+                        ) {
+                            diagnosticLogs.push('WEB4: Passenger form ready; skipping old Book Now retry loop.');
                             break;
                         }
-                        await new Promise(function(resolve) { setTimeout(resolve, 1500); });
-                        continue;
-                    }
 
-                    if (!classSelectionCompleted) {
-                        diagnosticLogs.push("SAFETY: Book Now blocked because class selection is not completed.");
-                        await new Promise(function(r) { setTimeout(r, 500); });
-                        attempts++;
-                        continue;
-                    }
+                        diagnosticLogs.push("Searching for Book Now button...");
+                        var quotaValue = String(payload.quota || '').trim().toUpperCase();
+                        var isTatkal =
+                            quotaValue === 'TQ' ||
+                            quotaValue === 'PT' ||
+                            quotaValue === 'TATKAL' ||
+                            quotaValue === 'PREMIUM TATKAL';
 
-                    diagnosticLogs.push("Class selection confirmed. Book Now is now allowed.");
-                    if (
-                        String(payload.browserType || '').trim().toUpperCase() === 'WEB4' &&
-                        bookNowClicked
-                    ) {
-                        diagnosticLogs.push('WEB4: Passenger form ready; skipping old Book Now retry loop.');
-                        break;
-                    }
+                        var bookRetryLimit = isTatkal ? 60 : 30;
+                        var bookNowErrorRetryCount = 0;
+                        var bookNowErrorRetryLimit = 20;
 
-                    diagnosticLogs.push("Searching for Book Now button...");
-                    var quotaValue = String(payload.quota || '').trim().toUpperCase();
-                    var isTatkal =
-                        quotaValue === 'TQ' ||
-                        quotaValue === 'PT' ||
-                        quotaValue === 'TATKAL' ||
-                        quotaValue === 'PREMIUM TATKAL';
-
-                    var bookRetryLimit = isTatkal ? 60 : 30;
-                    var bookNowErrorRetryCount = 0;
-                    var bookNowErrorRetryLimit = 20;
-
-                    var passengerPageReached = false;
-                    var passengerPageObserver = null;
-                    var checkPassengerPage = function() {
-                        if (passengerPageReached) return true;
-                        var currentUrl = window.location.href.toLowerCase();
-                        var passengerInput = document.querySelector(
-                            'input[formcontrolname="passengerName"], input[placeholder*="Full Name"], input[placeholder*="Govt"]'
-                        );
-                        if (currentUrl.indexOf('psgninput') !== -1 || passengerInput) {
-                            passengerPageReached = true;
-                            bookNowClicked = true;
-                            diagnosticLogs.push("PASSENGER PAGE DETECTED! All Book Now retries stopped.");
-                            if (passengerPageObserver) passengerPageObserver.disconnect();
-                            return true;
-                        }
-                        return false;
-                    };
-                    passengerPageObserver = new MutationObserver(function() { checkPassengerPage(); });
-                    passengerPageObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-                    window.addEventListener('popstate', checkPassengerPage);
-                    window.addEventListener('hashchange', checkPassengerPage);
-                    checkPassengerPage();
+                        var passengerPageReached = false;
+                        var passengerPageObserver = null;
+                        var checkPassengerPage = function() {
+                            if (passengerPageReached) return true;
+                            var currentUrl = window.location.href.toLowerCase();
+                            var passengerInput = document.querySelector(
+                                'input[formcontrolname="passengerName"], input[placeholder*="Full Name"], input[placeholder*="Govt"]'
+                            );
+                            if (currentUrl.indexOf('psgninput') !== -1 || passengerInput) {
+                                passengerPageReached = true;
+                                bookNowClicked = true;
+                                diagnosticLogs.push("PASSENGER PAGE DETECTED! All Book Now retries stopped.");
+                                if (passengerPageObserver) passengerPageObserver.disconnect();
+                                return true;
+                            }
+                            return false;
+                        };
+                        passengerPageObserver = new MutationObserver(function() { checkPassengerPage(); });
+                        passengerPageObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+                        window.addEventListener('popstate', checkPassengerPage);
+                        window.addEventListener('hashchange', checkPassengerPage);
+                        checkPassengerPage();
 
                     async function reselectClassAndDateForRetry(card) {
                         if (!card) return false;
