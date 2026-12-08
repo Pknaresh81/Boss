@@ -768,8 +768,8 @@ ipcMain.handle(
             const miniWin =
     new BrowserWindow({
 
-        width: 340,
-        height: 200,
+        width: 290,
+        height: 180,
 
         parent: null,
         modal: false,
@@ -2894,18 +2894,23 @@ const result =
 
             return result;
 
-                } catch (error) {
+               } catch (error) {
 
-            console.error(
-                '[MAIN] Error during booking flow:',
-                error.message
-            );
+    console.error(
+        '[MAIN] Error during booking flow:',
+        error.message
+    );
 
-            return {
-                success: false,
-                error:
-                    error.message
-            };
+    const rawError = String(error?.message || 'ERROR');
+
+    const displayError = /Target closed|Session closed|page has been closed|detached Frame|frame got detached|Navigating frame was detached/i.test(rawError)
+    ? 'Target closed'
+    : rawError;
+
+    return {
+        success: false,
+        error: displayError
+    };
 
        } finally {
 

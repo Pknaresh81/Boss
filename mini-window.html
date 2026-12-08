@@ -615,7 +615,7 @@
             id="web2-btn"
             class="browser-btn web2-btn">
 
-            🔷 WEB2<br> (EDGE)
+            🔷 WEB2  (EDGE)
 
         </button>
 
@@ -827,7 +827,7 @@ if (
     );
 }
 
-        // =========================================
+// =========================================
 // LIVE BOOKING PROGRESS
 // =========================================
 
@@ -858,6 +858,20 @@ if (
                 String(
                     progressData.message || ""
                 ).trim();
+
+                // CLASS / SEAT UNAVAILABLE ERRORS = TOP ORANGE STATUS
+const combinedStatus = (step + " " + message).toUpperCase();
+
+if (
+    /CLASS NOT FOUND|NOT AVAILABLE SEAT|NO SEAT AVAILABLE|NOT AVAILABLE|REGRET|NO SEAT|NO SEATS/.test(combinedStatus)
+) {
+    setText(
+        "status",
+        message || step
+    );
+
+    return;
+}
 
                 const isRetryError =
     /high load|unable to process|please retry/i.test(message);
@@ -923,7 +937,6 @@ if (remainingMs <= 0) {
 }
 
 };
-
 
             updateTimer();
 
@@ -1579,11 +1592,6 @@ if (title) {
             "ALREADY RUNNING"
         );
 
-        setText(
-            "result",
-            "BUSY"
-        );
-
         return;
     }
 
@@ -1832,9 +1840,9 @@ finalBookingDisplayed = true;
     );
 
     setText(
-      "result",
-      "booking sucessful by BOSS..."
-    );
+  "status",
+  "Booking Sucessful By BOSS"
+);
 
     console.log(
       "[MINI WINDOW] Final PNR displayed:",
@@ -1846,11 +1854,6 @@ finalBookingDisplayed = true;
     setText(
       "status",
       "PNR VERIFY PENDING"
-    );
-
-    setText(
-      "result",
-      "Valid PNR response mein nahi mila."
     );
 
     console.warn(
@@ -1867,51 +1870,51 @@ finalBookingDisplayed = true;
     );
 
     setText(
-        "result",
-        response.error || "WL booking cancelled by user."
+        "status",
+        response.error || "WL Booking Cancelled By User."
     );
 
     console.log(
-        "[MINI WINDOW] WL booking cancelled by user."
+        "[MINI WINDOW] WL Booking Cancelled By User."
     );
 
 } else {
 
-    setText(
-        "status",
-        "FAILED"
-    );
+    const currentStatus =
+        document.getElementById("status")?.textContent || "";
 
-    setText(
-        "result",
-        response?.error || "ERROR"
-    );
+    const unavailablePattern =
+        /CLASS NOT FOUND|NOT AVAILABLE SEAT|NO SEAT AVAILABLE|NOT AVAILABLE|REGRET|NO SEAT|NO SEATS/i;
+
+    if (!unavailablePattern.test(currentStatus)) {
+        const errorMessage =
+            response?.error ||
+            response?.message ||
+            "FAILED";
+
+        setText("status", errorMessage);
+    }
 }
 
+ 
+} catch (error) {
 
-                        } catch (error) {
+    console.error("[MINI WINDOW] Automation error:", error);
 
-                console.error(
-                    "[MINI WINDOW] Automation error:",
-                    error
-                );
+    const currentStatus =
+        document.getElementById("status")?.textContent || "";
 
+    const unavailablePattern =
+        /CLASS NOT FOUND|NOT AVAILABLE SEAT|NO SEAT AVAILABLE|NOT AVAILABLE|REGRET|NO SEAT|NO SEATS/i;
 
-                setText(
-                    "status",
-                    "ERROR"
-                );
+    if (!unavailablePattern.test(currentStatus)) {
+        setText(
+            "status",
+            error?.message || "ERROR"
+        );
+    }
 
-
-                setText(
-                    "result",
-
-                    error?.message ||
-                    "Automation error"
-
-                );
-
-            } finally {
+} finally {
 
     // =========================================
     // RELEASE BOOKING LOCK
