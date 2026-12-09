@@ -2894,7 +2894,7 @@ const result =
 
             return result;
 
-               } catch (error) {
+              } catch (error) {
 
     console.error(
         '[MAIN] Error during booking flow:',
@@ -2903,7 +2903,7 @@ const result =
 
     const rawError = String(error?.message || 'ERROR');
 
-    const displayError = /Target closed|Session closed|page has been closed|detached Frame|frame got detached|Navigating frame was detached/i.test(rawError)
+    const displayError = /Target closed|Session closed|page has been closed|detached Frame|frame got detached|Navigating frame was detached|DiscardedBrowsingContextError|BrowsingContext does no longer exist/i.test(rawError)
     ? 'Target closed'
     : rawError;
 
@@ -4298,11 +4298,15 @@ console.log(
                 error
             );
 
+            const rawError = String(error?.message || 'Booking failed.');
+
+            const displayError = /Target closed|Session closed|page has been closed|detached Frame|frame got detached|Navigating frame was detached|DiscardedBrowsingContextError|BrowsingContext does no longer exist/i.test(rawError)
+                ? 'Target closed'
+                : rawError;
+
             return {
                 success: false,
-                error:
-                    error?.message ||
-                    'Booking failed.'
+                error: displayError
             };
 
         } finally {

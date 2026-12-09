@@ -2162,52 +2162,64 @@ document
     left:50%;
     top:50%;
     transform:translate(-50%,-50%);
-    width:290px;
-    padding:15px;
+    width:232px;
+    max-width:calc(100% - 10px);
+    padding:8px 10px;
     background:#10243a;
     color:#ffffff;
-    border:2px solid #f97316;
-    border-radius:10px;
-    box-shadow:0 5px 20px rgba(0,0,0,0.6);
+    border:1.5px solid #f97316;
+    border-radius:7px;
+    box-shadow:0 4px 14px rgba(0,0,0,0.65);
     z-index:2147483647;
     text-align:center;
     font-family:Segoe UI,sans-serif;
     -webkit-app-region:no-drag;
 ">
     <div style="
-        font-size:15px;
+        font-size:10.5px;
         font-weight:bold;
+        letter-spacing:0.3px;
         color:#f97316;
-        margin-bottom:10px;
+        margin-bottom:4px;
     ">WAITING LIST CONFIRMATION</div>
 
     <div id="wl-confirm-number" style="
-        font-size:23px;
+        font-size:15px;
+        line-height:1.15;
         font-weight:bold;
-        margin-bottom:12px;
+        margin-bottom:5px;
         color:#ffffff;
     ">WL</div>
 
-    <div style="font-size:11px;margin-bottom:14px;">
+    <div style="
+        font-size:9.5px;
+        line-height:1.25;
+        color:#dbeafe;
+        margin-bottom:7px;
+    ">
         Ticket waiting list mein hai. Kya aap aage badhna chahte hain?
     </div>
 
-    <div style="display:flex;gap:10px;">
+    <div style="display:flex;gap:6px;">
         <button id="wl-proceed-btn" style="
             flex:1;
-            padding:9px;
+            padding:5px 6px;
+            font-size:10px;
+            line-height:1.1;
             background:#16a34a;
             color:white;
-            border-radius:5px;
+            border-radius:4px;
             font-weight:bold;
         ">PROCEED</button>
 
         <button id="wl-cancel-btn" style="
             flex:1;
-            padding:9px;
+            padding:5px 6px;
+            font-size:10px;
+            line-height:1.1;
             background:#dc2626;
             color:white;
-            border-radius:5px;
+            border-radius:4px;
             font-weight:bold;
         ">CANCEL</button>
     </div>

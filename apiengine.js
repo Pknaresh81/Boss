@@ -2184,7 +2184,7 @@ result = await this.page.evaluate(script);
                 await new Promise(function(r) { setTimeout(r, 500); });
             }
 
-            await liveProgress('TRAIN SEARCH', 'Journey details bhar rahe hain...', 22);
+            await liveProgress('TRAIN SEARCH', 'Route & Details Verify Ho Rahi Hain...', 22);
 
             // 1. Fill Stations
             diagnosticLogs.push("Filling From/To station details...");
@@ -2287,7 +2287,7 @@ result = await this.page.evaluate(script);
                 }
             }
 
-            await liveProgress('JOURNEY DATE', 'Journey details bhar rahe hain...', 24);
+            await liveProgress('JOURNEY DATE', 'Route & Details Verify Ho Rahi Hain...', 24);
 
             // 2. Journey Date
             if (payload.journeyDate) {
@@ -2438,7 +2438,7 @@ result = await this.page.evaluate(script);
                 return { success: false, error: 'Quota select nahi hua: ' + e.message, logs: diagnosticLogs };
             }
 
-            await liveProgress('SEARCH BUTTON', 'Search Train...', 26);
+            await liveProgress('SEARCH BUTTON', 'Route & Details Verify Ho Rahi Hain...', 26);
 
             // 3. Click Search Trains
             diagnosticLogs.push("Clicking 'Search Trains' button...");
@@ -2457,7 +2457,7 @@ result = await this.page.evaluate(script);
                 try { searchBtn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
                 await new Promise(function(r) { setTimeout(r, 200); });
                 searchBtn.click();
-                await liveProgress('SEARCH STARTED', 'Search Train...', 40);
+                await liveProgress('SEARCH STARTED', 'Route & Details Verify Ho Rahi Hain...', 40);
                 diagnosticLogs.push("Search Trains clicked successfully.");
             } else {
                 return { success: false, error: 'Search Trains button nahi mila ya disabled hai.', logs: diagnosticLogs };
@@ -2686,7 +2686,7 @@ result = await this.page.evaluate(script);
                                 : Math.min(100, remainingMs);
                             await new Promise(function(r) { setTimeout(r, Math.max(20, stepSleep)); });
                         }
-                        await liveProgress('TATKAL OPEN', 'Train select kar rahe hain...', 40);
+                        await liveProgress('TATKAL OPEN', 'Booking in Progress...', 40);
                     }
 
                     var dateBoxes = Array.from(
@@ -2994,10 +2994,10 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
 
                             diagnosticLogs.push(classRetryMsg);
                             await liveProgress(
-                                isHighLoadClassErr ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
-                                classRetryMsg,
-                                31
-                            );
+                            isHighLoadClassErr ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
+                            'Booking in Progress...',
+                             31
+                             );
                             detectAndCloseIRCTCError();
 
                             if (classErrorRetryCount >= classErrorRetryLimit) {
@@ -3023,7 +3023,7 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                                 ')';
                             classSelectionCompleted = false;
                             diagnosticLogs.push("WARNING: Class or Journey Date card not visible yet. Retry " + classErrorRetryCount + "/" + classErrorRetryLimit);
-                            await liveProgress('JOURNEY DATE RETRY', missingDateRetryMsg, 31);
+                            await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 31);
 
                             if (classErrorRetryCount >= classErrorRetryLimit) {
                                 diagnosticLogs.push('STOP: Journey date/class visibility retries reached ' + classErrorRetryLimit + '.');
@@ -3041,7 +3041,7 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                     classSelectionCompleted = true;
                     diagnosticLogs.push("SUCCESS: Exact class " + targetClass + " selected successfully.");
                     diagnosticLogs.push("CLASS GATE PASSED: " + targetClass + " -> Book Now may continue.");
-                    await liveProgress('CLASS CONFIRMED', 'Class ' + targetClass + ' successfully select ho gayi hain...', 34);
+                    await liveProgress('CLASS CONFIRMED', 'Booking in Progress...', 34);
 
                     for (var avlWait = 0; avlWait < 20; avlWait++) {
                         var hasAvlLoaded = targetCard && /AVL|WL|RAC|AVAILABLE|NOT AVAILABLE|REGRET/i.test(
@@ -3170,7 +3170,13 @@ if (isFirefoxWEB4DateFlow) {
             var btnLabel = (avlBtn.innerText || avlBtn.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
             triggerRealWeb4Click(avlBtn);
             diagnosticLogs.push('WEB4: Clicked ' + btnLabel + ' (attempt ' + web4AvlRetryCount + '/' + web4AvlRetryLimit + ')');
-            await liveProgress('CHECK AVAILABILITY', btnLabel + ' retry (' + web4AvlRetryCount + '/' + web4AvlRetryLimit + ')...', 36);
+            await liveProgress(
+                'CHECK AVAILABILITY',
+                web4AvlRetryCount === 1
+                    ? 'Booking in Progress...'
+                    : (btnLabel + ' retry (' + web4AvlRetryCount + '/' + web4AvlRetryLimit + ')...'),
+                36
+            );
 
             for (var wTick = 0; wTick < 6; wTick++) {
                 await new Promise(function(r) { setTimeout(r, 350); });
@@ -3574,150 +3580,160 @@ var clickClassToReExpandDateCard = function(card) {
     }
 };
 
-                                // Date of Journey card select + error retry (max 15 retries)
-                                var dateSelectRetryLimit = 15;
-                                for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
-                                    detectAndCloseIRCTCError();
-                                    if (isLoaderActiveNow()) {
-                                        await waitLoaderFinish();
-                                    }
+     // Date of Journey card select + error retry (max 15 retries)
+var dateSelectRetryLimit = 15;
+for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
+    detectAndCloseIRCTCError();
+    if (isLoaderActiveNow()) {
+        await waitLoaderFinish();
+    }
 
-                                    targetCard = findFreshTrainCard() || targetCard;
-                                    if (!targetCard) {
-                                        await new Promise(function(r) { setTimeout(r, 250); });
-                                        continue;
-                                    }
+    targetCard = findFreshTrainCard() || targetCard;
+    if (!targetCard) {
+        await new Promise(function(r) { setTimeout(r, 300); });
+        continue;
+    }
 
-                                    var exactDateElement = findExactDateBoxInCard(targetCard);
+    var exactDateElement = findExactDateBoxInCard(targetCard);
 
-                                    if (!exactDateElement) {
-                                        diagnosticLogs.push('Date card not visible -> class ' + targetClass + ' click kar rahe hain (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
-                                        await liveProgress('JOURNEY DATE RETRY', 'DATE CARD EXPAND RETRY: (' + (dTry + 1) + ' / ' + dateSelectRetryLimit + ')', 35);
-                                        clickClassToReExpandDateCard(targetCard);
+    // Agar date card hide ho chuka hai (jaise high load error ke baad), to pehle class click karke wapas expand karein
+    if (!exactDateElement) {
+        diagnosticLogs.push('Date card hidden/missing -> re-expanding class ' + targetClass + ' (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+        await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 35);
 
-                                        await new Promise(function(r) { setTimeout(r, 200); });
-                                        if (isLoaderActiveNow()) {
-                                            await waitLoaderFinish();
-                                        } else {
-                                            for (var w = 0; w < 6; w++) {
-                                                if (isLoaderActiveNow()) { await waitLoaderFinish(); break; }
-                                                targetCard = findFreshTrainCard() || targetCard;
-                                                if (findExactDateBoxInCard(targetCard)) break;
-                                                await new Promise(function(r) { setTimeout(r, 150); });
-                                            }
-                                        }
-                                        targetCard = findFreshTrainCard() || targetCard;
-                                        exactDateElement = findExactDateBoxInCard(targetCard);
-                                    }
+        var expandedOk = false;
+        for (var reTry = 0; reTry < 3; reTry++) {
+            detectAndCloseIRCTCError();
+            targetCard = findFreshTrainCard() || targetCard;
+            clickClassToReExpandDateCard(targetCard);
 
-                                    if (!exactDateElement) {
-                                        diagnosticLogs.push("Journey date NOT found yet: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
-                                        await new Promise(function(r) { setTimeout(r, 350); });
-                                        continue;
-                                    }
+            await new Promise(function(r) { setTimeout(r, 350); });
+            if (isLoaderActiveNow()) {
+                await waitLoaderFinish();
+            }
 
-                                    
-var clickableDateEl = exactDateElement.closest('div.avl-date, div.pre-avl, div.box-avl, td, button, a') || exactDateElement;
+            for (var w = 0; w < 10; w++) {
+                targetCard = findFreshTrainCard() || targetCard;
+                exactDateElement = findExactDateBoxInCard(targetCard);
+                if (exactDateElement) {
+                    expandedOk = true;
+                    break;
+                }
+                await new Promise(function(r) { setTimeout(r, 200); });
+            }
 
-try {
-    clickableDateEl.scrollIntoView({
-        behavior: 'auto',
-        block: 'center'
+            if (expandedOk) break;
+            await new Promise(function(r) { setTimeout(r, 400); });
+        }
+
+        if (!exactDateElement) {
+            diagnosticLogs.push("Journey date card still hidden after re-expand: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
+            await new Promise(function(r) { setTimeout(r, 450); });
+            continue;
+        }
+    }
+
+    var clickableDateEl = exactDateElement.closest('div.avl-date, div.pre-avl, div.box-avl, td, button, a') || exactDateElement;
+
+    try {
+        clickableDateEl.scrollIntoView({
+            behavior: 'auto',
+            block: 'center'
+        });
+    } catch (e) {}
+
+    await new Promise(function(r) {
+        setTimeout(r, 120);
     });
-} catch (e) {}
 
-await new Promise(function(r) {
-    setTimeout(r, 100);
-});
+    try {
+        clickableDateEl.click();
+    } catch (dateClickError) {
+        diagnosticLogs.push(
+            'Journey date click failed: ' +
+            (dateClickError.message || dateClickError)
+        );
+        await new Promise(function(r) { setTimeout(r, 400); });
+        continue;
+    }
 
-// Single click only - duplicate click removed
-try {
-    clickableDateEl.click();
-} catch (dateClickError) {
-    diagnosticLogs.push(
-        'Journey date click failed: ' +
-        (dateClickError.message || dateClickError)
-    );
-    continue;
+    await new Promise(function(r) {
+        setTimeout(r, 250);
+    });
+
+    if (isLoaderActiveNow()) {
+        await waitLoaderFinish();
+    }
+
+    var dateClickErr = detectAndCloseIRCTCError();
+    if (dateClickErr) {
+        var isHl = /high load/i.test(dateClickErr);
+        await liveProgress(
+            isHl ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
+            'Booking in Progress...',
+            36
+        );
+        diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+        detectAndCloseIRCTCError();
+        await new Promise(function(r) { setTimeout(r, 900); });
+        continue;
+    }
+
+    // STOP: Selected Journey Date par seat available nahi hai
+    var selectedDateStatusEl = findExactDateBoxInCard(targetCard) || exactDateElement;
+
+    var selectedDateStatusText = (
+        selectedDateStatusEl
+            ? (selectedDateStatusEl.innerText || selectedDateStatusEl.textContent || '')
+            : ''
+    ).replace(/\s+/g, ' ').trim().toUpperCase();
+
+    if (
+        /NOT\s*AVAILABLE|REGRET|NO\s+SEATS?\s+AVAILABLE/.test(selectedDateStatusText)
+    ) {
+        diagnosticLogs.push(
+            'STOP: Selected Journey Date par seat NOT AVAILABLE hai: ' +
+            selectedDateStatusText
+        );
+
+        await liveProgress(
+            'NOT AVAILABLE SEAT...',
+            'NOT AVAILABLE SEAT...',
+            0
+        );
+
+        return {
+            success: false,
+            cancelled: true,
+            noSeatAvailable: true,
+            error: 'NOT AVAILABLE SEAT...',
+            logs: diagnosticLogs
+        };
+    }
+
+    journeyDateSelected = true;
+    await liveProgress('DATE CONFIRMED', 'Booking in Progress...', 38);
+    diagnosticLogs.push("Journey date selected successfully: " + targetDay + " " + targetMonth);
+
+    try {
+        if (typeof window.__bossSendAvlFare === 'function') {
+            var latestDateEl = findExactDateBoxInCard(targetCard) || exactDateElement;
+            var boxTxt = (latestDateEl.innerText || latestDateEl.textContent || '').replace(/\s+/g, ' ').trim();
+            var fullCardTxt = (targetCard.innerText || targetCard.textContent || '').replace(/\s+/g, ' ').trim();
+            var avlMatch = boxTxt.match(/\b((?:AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT AVAILABLE)[\s-]*\d*(?:\s*\/\s*(?:WL|RAC)?\s*\d+)?)\b/i);
+            var fareMatch = (boxTxt + ' ' + fullCardTxt).match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+            var liveAvl = avlMatch ? avlMatch[1].trim() : 'CHECKED';
+            var liveFare = fareMatch ? '₹' + fareMatch[1].trim() : '--';
+            window.__bossSendAvlFare(liveAvl, liveFare).catch(function() {});
+            diagnosticLogs.push('DOM Live Data -> Avl: ' + liveAvl + ' | Fare: ' + liveFare);
+        }
+    } catch (_) {}
+
+    await new Promise(function(r) { setTimeout(r, 300); });
+    break;
+    }
+  }
 }
-
-await new Promise(function(r) {
-    setTimeout(r, 200);
-});
-
-if (isLoaderActiveNow()) {
-    await waitLoaderFinish();
-}
-
-
-                                    var dateClickErr = detectAndCloseIRCTCError();
-                                    if (dateClickErr) {
-                                        var isHl = /high load/i.test(dateClickErr);
-                                        await liveProgress(
-                                            isHl ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
-                                            (isHl ? 'HIGHLOAD' : 'UNABLE TO PROCESS') + ' ERROR: (RETRY ' + (dTry + 1) + ' / ' + dateSelectRetryLimit + ')',
-                                            36
-                                        );
-                                        diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
-                                        await new Promise(function(r) { setTimeout(r, 600); });
-                                        continue;
-                                    }
-
-                                    // STOP: Selected Journey Date par seat available nahi hai
-var selectedDateStatusEl = findExactDateBoxInCard(targetCard) || exactDateElement;
-
-var selectedDateStatusText = (
-    selectedDateStatusEl
-        ? (selectedDateStatusEl.innerText || selectedDateStatusEl.textContent || '')
-        : ''
-).replace(/\s+/g, ' ').trim().toUpperCase();
-
-if (
-    /NOT\s*AVAILABLE|REGRET|NO\s+SEATS?\s+AVAILABLE/.test(selectedDateStatusText)
-) {
-    diagnosticLogs.push(
-        'STOP: Selected Journey Date par seat NOT AVAILABLE hai: ' +
-        selectedDateStatusText
-    );
-
-    await liveProgress(
-        'NOT AVAILABLE SEAT...',
-        'NOT AVAILABLE SEAT...',
-        0
-    );
-
-    return {
-        success: false,
-        cancelled: true,
-        noSeatAvailable: true,
-        error: 'NOT AVAILABLE SEAT...',
-        logs: diagnosticLogs
-    };
-}
-
-                                    journeyDateSelected = true;
-                                    await liveProgress('DATE CONFIRMED', 'Journey date successfully select ho gayi hain.', 38);
-                                    diagnosticLogs.push("Journey date selected successfully: " + targetDay + " " + targetMonth);
-
-                                    try {
-                                        if (typeof window.__bossSendAvlFare === 'function') {
-                                            var latestDateEl = findExactDateBoxInCard(targetCard) || exactDateElement;
-                                            var boxTxt = (latestDateEl.innerText || latestDateEl.textContent || '').replace(/\s+/g, ' ').trim();
-                                            var fullCardTxt = (targetCard.innerText || targetCard.textContent || '').replace(/\s+/g, ' ').trim();
-                                            var avlMatch = boxTxt.match(/\b((?:AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT AVAILABLE)[\s-]*\d*(?:\s*\/\s*(?:WL|RAC)?\s*\d+)?)\b/i);
-                                            var fareMatch = (boxTxt + ' ' + fullCardTxt).match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
-                                            var liveAvl = avlMatch ? avlMatch[1].trim() : 'CHECKED';
-                                            var liveFare = fareMatch ? '₹' + fareMatch[1].trim() : '--';
-                                            window.__bossSendAvlFare(liveAvl, liveFare).catch(function() {});
-                                            diagnosticLogs.push('DOM Live Data -> Avl: ' + liveAvl + ' | Fare: ' + liveFare);
-                                        }
-                                    } catch (_) {}
-
-                                    await new Promise(function(r) { setTimeout(r, 300); });
-                                    break;
-                                }
-                            }
-                        }
                         } catch (dateError) {
                             journeyDateSelected = false;
                             diagnosticLogs.push("Date selector error: " + (dateError.message || dateError));
@@ -4138,7 +4154,7 @@ lastBookHadError = false;
                                         "IRCTC BOOK error detected (" + detectedBookErrorText + "). Retry " +
                                         bookNowErrorRetryCount + "/" + bookNowErrorRetryLimit
                                     );
-                                    await liveProgress('BOOKING RETRY', 'Error aaya, Book Now retry (' + bookNowErrorRetryCount + ')...', 42);
+                                    await liveProgress('BOOKING RETRY', 'Book Now retry (' + bookNowErrorRetryCount + ')...', 42);
 
                                     if (bookNowErrorRetryCount >= bookNowErrorRetryLimit) {
                                         diagnosticLogs.push("Maximum confirmed BOOK error retries reached. Stopping safely.");
@@ -4185,12 +4201,13 @@ lastBookHadError = false;
             }
 
             if (!bookNowClicked) {
-                return {
-                    success: false,
-                    error: 'Target train (' + payload.targetTrainNo + ') ya uska Book Now button retry window mein nahi mila.',
-                    logs: diagnosticLogs
-                };
-            }
+    await liveProgress('BOOKING FAILED', 'Booking failed..', 0);
+    return {
+        success: false,
+        error: 'Booking Failed..',
+        logs: diagnosticLogs
+    };
+}
 
             diagnosticLogs.push("Target train booking flow moved forward successfully.");
 
@@ -4995,7 +5012,7 @@ if (isFirefoxWEB4PaymentCalculateFare) {
         }
 
         if (!calculateFareBtn) {
-            return { success: false, error: 'WEB4: Calculate Fare button nahi mila ya enabled nahi hua.', logs: diagnosticLogs };
+            return { success: false, error: 'Calculate Fare button nahi mila ya enabled nahi hua.', logs: diagnosticLogs };
         }
 
         await new Promise(function(resolve) { setTimeout(resolve, 300); });
@@ -5058,14 +5075,14 @@ if (isFirefoxWEB4PaymentCalculateFare) {
 
         if (web4FareRetrySuccess) break;
         if (!fareResponseDetected) {
-            return { success: false, error: 'WEB4: Calculate Fare click ke baad 180 seconds tak page response nahi mila.', logs: diagnosticLogs };
+            return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
         }
     }
 
     if (!web4FareRetrySuccess) {
         return {
             success: false,
-            error: 'WEB4: Calculate Fare failed after ' + web4FareRetryLimit + ' retries.',
+            error: 'Booking Failed...' + web4FareRetryLimit + ' retries.',
             logs: diagnosticLogs
         };
     }
@@ -5085,15 +5102,15 @@ if (isFirefoxWEB4PaymentCalculateFare) {
 
     var continueBtn1 = findContinueButton(false);
     if (!continueBtn1) {
-        return { success: false, error: 'First continue button nahi mila.', logs: diagnosticLogs };
+        return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
     }
     await new Promise(function(r) { setTimeout(r, 500); });
     continueBtn1 = findContinueButton(false);
     if (!continueBtn1) {
-        return { success: false, error: 'First continue button 1500ms state wait ke baad nahi mila.', logs: diagnosticLogs };
+        return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
     }
     continueBtn1.click();
-    diagnosticLogs.push('First Continue button clicked.');
+    diagnosticLogs.push('First Continue Button clicked.');
 }
 
 function getIRCTCErrorStatus(text) {
@@ -5116,7 +5133,7 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
     for (;;) {
         firstWaitCycles++;
         if (firstWaitCycles > firstWaitCycleLimit) {
-            return { success: false, error: 'First Continue page response timeout.', logs: diagnosticLogs };
+            return { success: false, error: 'Page Response Timeout.', logs: diagnosticLogs };
         }
         await new Promise(function(r) { setTimeout(r, 500); });
 
@@ -5156,7 +5173,7 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
             closeAnyIRCTCErrors();
 
             if (firstRetry > firstRetryLimit) {
-                return { success: false, error: 'First Continue failed after 20 retries.', logs: diagnosticLogs };
+                return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
             }
 
             // 2 second wait taaki toast clear ho aur button enable ho sake
@@ -5262,7 +5279,7 @@ if (wlMatch) {
     var wlDecision = 'cancel';
     try { wlDecision = await window.__bossRequestWLDecision(detectedWL); } catch (_) {}
     if (wlDecision !== 'proceed') {
-        return { success: false, cancelled: true, error: 'Booking cancelled by user at WL confirmation.', logs: diagnosticLogs };
+        return { success: false, cancelled: true, error: 'Booking cancelled By User at WL Confirmation.', logs: diagnosticLogs };
     }
 }
 
@@ -5851,9 +5868,13 @@ payAndBookBtn = isFirefoxWEB4Payment
    } catch (automationEvalError) {
         const errorMessage = String(automationEvalError?.message || automationEvalError);
         const navigationContextLost =
-            /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Browsing context has been discarded|Document was unloaded|NS_BINDING_ABORTED/i
+            /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Browsing context has been discarded|Document was unloaded|NS_BINDING_ABORTED|DiscardedBrowsingContextError|BrowsingContext does no longer exist/i
                 .test(errorMessage);
         if (!navigationContextLost) throw automationEvalError;
+
+        if (String(this.browserType || '').toUpperCase() === 'WEB4') {
+            throw new Error('Target closed');
+        }
 
         this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
         let paymentPageState = null;
@@ -7494,11 +7515,11 @@ if (!paymentCompleted) {
     }
     this.sendProgress(
         'PAYMENT FAILED',
-        'Payment confirmation timeout. Payment success confirm nahi hui.',
+        'Payment confirmation timeout.',
         0
     );
     throw new Error(
-        'Payment confirmation timeout. Payment success confirm nahi hui.'
+        'Payment confirmation timeout.'
     );
 }
 console.log(
@@ -7774,7 +7795,7 @@ return {
     );
     this.sendProgress(
     'BOOKING ERROR',
-    'Booking confirmation/PNR nahi mila.',
+    'Booking Failed..',
     20
 );
     throw error;
