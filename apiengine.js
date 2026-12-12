@@ -3769,7 +3769,7 @@ if (!exactDateElement) {
         }
     } catch (_) {}
 
-    await new Promise(function(r) { setTimeout(r, 300); });
+    await new Promise(function(r) { setTimeout(r, 100); });
     break;
     }
   }
@@ -4157,7 +4157,7 @@ lastBookHadError = false;
 
                         if (bookBtn && !btnDisabled) {
                             try { bookBtn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-                            await new Promise(function(r) { setTimeout(r, 150); });
+                            await new Promise(function(r) { setTimeout(r, 80); });
                             if (checkPassengerPage()) break;
 
                             diagnosticLogs.push("Attempt " + (bTry + 1) + ": Clicking Book Now...");
@@ -4210,7 +4210,7 @@ continue;
                                 });
                                 if (stillOnTrainList && !passengerPageReached) {
                                     diagnosticLogs.push("Book Now click ke baad page aage nahi badha (silent failure). Retrying...");
-                                    await new Promise(function(r) { setTimeout(r, 1000); });
+                                    await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
                                     continue;
                                 }
                             } catch (clickError) {
@@ -4220,7 +4220,7 @@ continue;
                             diagnosticLogs.push("Book Now not ready/disabled. Retry " + (bTry + 1) + "/" + bookRetryLimit);
                         }
 
-                        await new Promise(function(r) { setTimeout(r, 1500); });
+                        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
                     }
 
                     if (passengerPageObserver) {
