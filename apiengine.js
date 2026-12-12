@@ -1237,21 +1237,18 @@ async autoLogin(username, password) {
                 'LOGIN SUCCESS',
                 15
             );
-        } catch (loginWaitError) {
-            throw new Error(
-                `[${this.browserType}] Login confirmation failed: ${loginWaitError.message}`
-            );
+       } catch (loginWaitError) {
+            throw new Error('Login Failed');
         }
     } catch (signInError) {
         console.error(
             `[AUTO LOGIN ${this.browserType}] SIGN IN click failed:`,
             signInError.message
         );
-        throw new Error(
-            `[${this.browserType}] ${signInError.message}`
-        );
+        throw new Error('Login Failed');
     }
 }
+
     // LOAD SESSION
     loadSession() {
         if (!fs.existsSync(this.sessionFilePath)) {
@@ -2093,7 +2090,9 @@ result = await this.page.evaluate(script);
     const browserSideAutomationTask = async function(base64Data) {
         var payload = JSON.parse(atob(base64Data));
         var diagnosticLogs = [];
-
+        function getRandomRetryWaitMs() {
+    return Math.floor(Math.random() * (1500 - 800 + 1)) + 800;
+}
         function getWEB4ToastError() {
             var toastDetails = Array.from(document.querySelectorAll('.ui-toast-detail'));
             for (var i = 0; i < toastDetails.length; i++) {
@@ -2517,9 +2516,9 @@ result = await this.page.evaluate(script);
             }
 
             var classErrorRetryCount = 0;
-            var classErrorRetryLimit = 20;
+            var classErrorRetryLimit = 15;
 
-            while (classErrorRetryCount < classErrorRetryLimit && journeyDateMissingRetries < 20 && !bookNowClicked) {
+            while (classErrorRetryCount < classErrorRetryLimit && journeyDateMissingRetries < 15 && !bookNowClicked) {
                 var trainCards = Array.from(
                     document.querySelectorAll('div.train-heading, div.train-avl-col, .form-group, p-accordionTab')
                 );
@@ -3001,12 +3000,12 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                             detectAndCloseIRCTCError();
 
                             if (classErrorRetryCount >= classErrorRetryLimit) {
-                                diagnosticLogs.push('STOP: Class selection error retries reached ' + classErrorRetryLimit + '.');
-                                break;
-                            }
+    diagnosticLogs.push('STOP: Class selection error retries reached ' + classErrorRetryLimit + '.');
+    break;
+}
 
-                            await new Promise(function(r) { setTimeout(r, 1500); });
-                            attempts++;
+await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+attempts++;
                             classSelectionCompleted = false;
                             targetCard = null;
                             matchedClassBox = null;
@@ -3026,14 +3025,14 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                             await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 31);
 
                             if (classErrorRetryCount >= classErrorRetryLimit) {
-                                diagnosticLogs.push('STOP: Journey date/class visibility retries reached ' + classErrorRetryLimit + '.');
-                                break;
-                            }
+    diagnosticLogs.push('STOP: Journey date/class visibility retries reached ' + classErrorRetryLimit + '.');
+    break;
+}
 
-                            targetCard = null;
-                            matchedClassBox = null;
-                            await new Promise(function(r) { setTimeout(r, 1200); });
-                            attempts++;
+targetCard = null;
+matchedClassBox = null;
+await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+attempts++;
                             continue;
                         }
                     }
@@ -3058,7 +3057,7 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                     try {
 var isFirefoxWEB4DateFlow = String(payload.browserType || '').trim().toUpperCase() === 'WEB4';
 if (isFirefoxWEB4DateFlow) {
-    var web4AvlRetryLimit = 20;
+    var web4AvlRetryLimit = 15;
     var web4AvlRetryCount = 0;
     var web4AvlReady = false;
     var web4ActionDone = false;
@@ -3149,9 +3148,14 @@ if (isFirefoxWEB4DateFlow) {
         }
     }
 
-    // 1. Pehle Check Availability / Refresh Availability par 20 retries
+    // 1. Pehle Check Availability / Refresh Availability par 15 retries
     while (web4AvlRetryCount < web4AvlRetryLimit && !web4AvlReady) {
-        detectAndCloseIRCTCError();
+        var preAvlErr = detectAndCloseIRCTCError() || getWEB4ToastError();
+        if (preAvlErr) {
+            closeAnyIRCTCErrors();
+            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+        }
+
         var avlCard = getWeb4TrainContainer();
 
         var bookCheck = findBestActionEl(avlCard, ['BOOK NOW', 'BOOK']);
@@ -3178,18 +3182,39 @@ if (isFirefoxWEB4DateFlow) {
                 36
             );
 
+            var avlErrorHit = false;
             for (var wTick = 0; wTick < 6; wTick++) {
                 await new Promise(function(r) { setTimeout(r, 350); });
-                var errToast = detectAndCloseIRCTCError();
+                var errToast = detectAndCloseIRCTCError() || getWEB4ToastError();
+                if (errToast) {
+                    avlErrorHit = true;
+                    var isHlAvl = /high load/i.test(errToast);
+                    await liveProgress(
+                        isHlAvl ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
+                        'Booking in Progress...',
+                        36
+                    );
+                    diagnosticLogs.push('WEB4 availability error (' + errToast + ') -> waiting random retry delay...');
+                    closeAnyIRCTCErrors();
+                    await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+                    break;
+                }
                 var curCard = getWeb4TrainContainer();
                 var nowBook = findBestActionEl(curCard, ['BOOK NOW', 'BOOK']);
                 var nowRefresh = findBestActionEl(curCard, ['REFRESH AVAILABILITY']);
-                if (nowBook || nowRefresh || errToast) break;
+                if (nowBook || nowRefresh) break;
+            }
+
+            if (!avlErrorHit) {
+                var curCardCheck = getWeb4TrainContainer();
+                if (findBestActionEl(curCardCheck, ['REFRESH AVAILABILITY']) && !findBestActionEl(curCardCheck, ['BOOK NOW', 'BOOK'])) {
+                    await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+                }
             }
         } else {
             web4AvlRetryCount++;
             diagnosticLogs.push('WEB4: Check/Refresh Availability button nahi mila (' + web4AvlRetryCount + '/' + web4AvlRetryLimit + ')');
-            await new Promise(function(r) { setTimeout(r, 500); });
+            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         }
     }
 
@@ -3260,10 +3285,10 @@ if (isFirefoxWEB4DateFlow) {
             await new Promise(function(r) { setTimeout(r, 300); });
         }
 
-        if (exactBookBtn) {
+       if (exactBookBtn) {
             var bLabel = (exactBookBtn.innerText || exactBookBtn.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
             triggerRealWeb4Click(exactBookBtn);
-            var web4PostBookRetryLimit = 20;
+            var web4PostBookRetryLimit = 15;
             var web4PostBookRetry = 0;
             var web4ReachedPassenger = false;
 
@@ -3286,7 +3311,7 @@ if (isFirefoxWEB4DateFlow) {
                 }
             }
 
-           while (!web4ReachedPassenger && web4PostBookRetry < web4PostBookRetryLimit) {
+            while (!web4ReachedPassenger && web4PostBookRetry < web4PostBookRetryLimit) {
                 if (isWeb4PassengerReadyNow()) {
                     web4ReachedPassenger = true;
                     break;
@@ -3294,19 +3319,26 @@ if (isFirefoxWEB4DateFlow) {
                 var postBookErr = detectAndCloseIRCTCError() || getWEB4ToastError();
                 if (postBookErr) {
                     closeAnyIRCTCErrors();
-                    await new Promise(function(r) { setTimeout(r, 150); });
                 }
+
                 web4PostBookRetry++;
+                var isHlBook = /high load/i.test(postBookErr || '');
                 diagnosticLogs.push(
                     'WEB4: Book ke baad passenger page nahi aaya' +
                     (postBookErr ? ' (' + postBookErr + ')' : '') +
                     ' -> retrying Book (' + web4PostBookRetry + '/' + web4PostBookRetryLimit + ')'
                 );
                 await liveProgress(
-                    'BOOKING RETRY',
+                    postBookErr ? (isHlBook ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST') : 'BOOKING RETRY',
                     'WEB4 Book retry (' + web4PostBookRetry + '/' + web4PostBookRetryLimit + ')...',
                     42
                 );
+
+                await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+                if (isWeb4PassengerReadyNow()) {
+                    web4ReachedPassenger = true;
+                    break;
+                }
 
                 var retryCard = getWeb4TrainContainer();
                 var retryBookBtn = retryCard ? getWeb4ActionCandidates(retryCard).find(function(b) {
@@ -3339,7 +3371,6 @@ if (isFirefoxWEB4DateFlow) {
                     }
                     if (detectAndCloseIRCTCError() || getWEB4ToastError()) {
                         closeAnyIRCTCErrors();
-                        await new Promise(function(r) { setTimeout(r, 150); });
                         break;
                     }
                 }
@@ -3508,79 +3539,75 @@ var isBoxActuallyVisible = function(el) {
 
                            
 var clickClassToReExpandDateCard = function(card) {
-
-    // Latest train card lo, purana DOM reference use mat karo
     var freshCard = findFreshTrainCard() || card;
-
     if (!freshCard || !freshCard.isConnected) return false;
 
-    // Initial successful class-selection jaisa hi element search
-    var classCandidates = Array.from(
-        freshCard.querySelectorAll('button, a, label, span, div')
+    var clsCode = String(payload.trainClass || '').trim().toUpperCase();
+    var clsLabels = {
+        'SL': 'SLEEPER',
+        '3E': 'AC 3 ECONOMY',
+        '3A': 'AC 3 TIER',
+        '2A': 'AC 2 TIER',
+        '1A': 'AC FIRST CLASS',
+        'CC': 'AC CHAIR CAR',
+        'EC': 'EXEC. CHAIR CAR',
+        '2S': 'SECOND SITTING'
+    };
+    var clsFull = clsLabels[clsCode] || clsCode;
+
+    var candidates = Array.from(
+        freshCard.querySelectorAll('a.ui-menuitem-link, strong, button, a, label, span, div')
     );
 
-    var matchedClassBox = null;
+    var targetLink = null;
 
-    for (var ci = 0; ci < classCandidates.length; ci++) {
-
-        var el = classCandidates[ci];
-
+    for (var i = 0; i < candidates.length; i++) {
+        var el = candidates[i];
         if (!el || !el.isConnected) continue;
 
-        var text = (el.innerText || el.textContent || '')
+        var rawTxt = (el.innerText || el.textContent || '')
             .replace(/\s+/g, ' ')
             .trim()
             .toUpperCase();
 
-        var exactClassText =
-            text.indexOf(wantedClassName) !== -1 &&
-            text.indexOf('(' + targetClass + ')') !== -1;
+        var matchesClass =
+            rawTxt.indexOf('(' + clsCode + ')') !== -1 ||
+            (rawTxt.indexOf(clsFull) !== -1 && new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(rawTxt)) ||
+            (el.tagName === 'STRONG' && new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(rawTxt));
 
-        if (!exactClassText) continue;
+        if (!matchesClass) continue;
 
-        var smallerChildren = Array.from(
-            el.querySelectorAll('button, a, label, span, div')
-        ).filter(function(child) {
+        var anchor = el.tagName === 'A'
+            ? el
+            : el.closest('a.ui-menuitem-link, a, button, label, [role="button"], [role="radio"]');
 
-            var childText = (child.innerText || child.textContent || '')
-                .replace(/\s+/g, ' ')
-                .trim()
-                .toUpperCase();
-
-            return (
-                childText.indexOf(wantedClassName) !== -1 &&
-                childText.indexOf('(' + targetClass + ')') !== -1
-            );
-        });
-
-        if (smallerChildren.length > 0) continue;
-
-        // Wahi matching logic jo initial successful click mein hai
-        matchedClassBox =
-            el.closest('button, a, label, [role="button"], [role="radio"]') || el;
-
+        targetLink = anchor || el;
         break;
     }
 
-    if (!matchedClassBox || !matchedClassBox.isConnected) return false;
+    if (!targetLink || !targetLink.isConnected) return false;
 
     try {
-        matchedClassBox.scrollIntoView({
-            behavior: 'auto',
-            block: 'center'
-        });
+        targetLink.scrollIntoView({ behavior: 'auto', block: 'center' });
     } catch (_) {}
 
-    // Initial selection ki tarah direct click
     try {
-        matchedClassBox.click();
-        return true;
-    } catch (_) {
-        return false;
-    }
+        var rect = targetLink.getBoundingClientRect();
+        var cx = rect.left + (rect.width > 0 ? rect.width / 2 : 10);
+        var cy = rect.top + (rect.height > 0 ? rect.height / 2 : 10);
+        targetLink.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+        targetLink.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+        targetLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+    } catch (_) {}
+
+    try {
+        targetLink.click();
+    } catch (_) {}
+
+    return true;
 };
 
-     // Date of Journey card select + error retry (max 15 retries)
+   // Date of Journey card select + error retry (max 15 retries)
 var dateSelectRetryLimit = 15;
 for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
     detectAndCloseIRCTCError();
@@ -3590,45 +3617,54 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
 
     targetCard = findFreshTrainCard() || targetCard;
     if (!targetCard) {
-        await new Promise(function(r) { setTimeout(r, 300); });
+        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         continue;
+    }
+
+    // Har retry (dTry > 0) par pehle class re-select karein taaki date card fresh/active mile
+    if (dTry > 0) {
+        await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 35);
+        clickClassToReExpandDateCard(targetCard);
+        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+        if (isLoaderActiveNow()) {
+            await waitLoaderFinish();
+        }
+        targetCard = findFreshTrainCard() || targetCard;
     }
 
     var exactDateElement = findExactDateBoxInCard(targetCard);
 
-    // Agar date card hide ho chuka hai (jaise high load error ke baad), to pehle class click karke wapas expand karein
-    if (!exactDateElement) {
+if (!exactDateElement) {
         diagnosticLogs.push('Date card hidden/missing -> re-expanding class ' + targetClass + ' (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
         await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 35);
 
         var expandedOk = false;
-        for (var reTry = 0; reTry < 3; reTry++) {
+        for (var reTry = 0; reTry < 15; reTry++) {
             detectAndCloseIRCTCError();
-            targetCard = findFreshTrainCard() || targetCard;
-            clickClassToReExpandDateCard(targetCard);
-
-            await new Promise(function(r) { setTimeout(r, 350); });
             if (isLoaderActiveNow()) {
                 await waitLoaderFinish();
             }
 
-            for (var w = 0; w < 10; w++) {
-                targetCard = findFreshTrainCard() || targetCard;
-                exactDateElement = findExactDateBoxInCard(targetCard);
-                if (exactDateElement) {
-                    expandedOk = true;
-                    break;
-                }
-                await new Promise(function(r) { setTimeout(r, 200); });
+            targetCard = findFreshTrainCard() || targetCard;
+            var reClicked = clickClassToReExpandDateCard(targetCard);
+            diagnosticLogs.push('Class re-expand click (' + targetClass + ') -> ' + (reClicked ? 'sent' : 'not found') + ' [try ' + (reTry + 1) + '/15]');
+
+            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+            if (isLoaderActiveNow()) {
+                await waitLoaderFinish();
             }
 
-            if (expandedOk) break;
-            await new Promise(function(r) { setTimeout(r, 400); });
+            targetCard = findFreshTrainCard() || targetCard;
+            exactDateElement = findExactDateBoxInCard(targetCard);
+            if (exactDateElement) {
+                expandedOk = true;
+                break;
+            }
         }
 
-        if (!exactDateElement) {
-            diagnosticLogs.push("Journey date card still hidden after re-expand: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
-            await new Promise(function(r) { setTimeout(r, 450); });
+        if (!expandedOk && !exactDateElement) {
+            diagnosticLogs.push("Journey date NOT found after class re-expand: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
+            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
             continue;
         }
     }
@@ -3643,7 +3679,7 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
     } catch (e) {}
 
     await new Promise(function(r) {
-        setTimeout(r, 120);
+        setTimeout(r, 100);
     });
 
     try {
@@ -3653,12 +3689,12 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
             'Journey date click failed: ' +
             (dateClickError.message || dateClickError)
         );
-        await new Promise(function(r) { setTimeout(r, 400); });
+        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         continue;
     }
 
     await new Promise(function(r) {
-        setTimeout(r, 250);
+        setTimeout(r, 200);
     });
 
     if (isLoaderActiveNow()) {
@@ -3675,7 +3711,11 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
         );
         diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
         detectAndCloseIRCTCError();
-        await new Promise(function(r) { setTimeout(r, 900); });
+
+        // Error aate hi turant class re-select karke random 500-800ms wait karein
+        targetCard = findFreshTrainCard() || targetCard;
+        clickClassToReExpandDateCard(targetCard);
+        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         continue;
     }
 
@@ -3746,12 +3786,12 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
                             targetCard = null;
                             matchedClassBox = null;
                             attempts++;
-                            if (journeyDateMissingRetries >= 20) {
-                                diagnosticLogs.push('STOP: Journey date missing hone par 20 retries complete.');
-                                break;
-                            }
-                            await new Promise(function(resolve) { setTimeout(resolve, 1500); });
-                            continue;
+                            if (journeyDateMissingRetries >= 15) {
+    diagnosticLogs.push('STOP: Journey date missing hone par 15 retries complete.');
+    break;
+}
+await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
+continue;
                         }
 
                         if (!classSelectionCompleted) {
@@ -3778,9 +3818,9 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
                             quotaValue === 'TATKAL' ||
                             quotaValue === 'PREMIUM TATKAL';
 
-                        var bookRetryLimit = isTatkal ? 60 : 30;
+                        var bookRetryLimit = isTatkal ? 15 : 15;
                         var bookNowErrorRetryCount = 0;
-                        var bookNowErrorRetryLimit = 20;
+                        var bookNowErrorRetryLimit = 15;
 
                         var passengerPageReached = false;
                         var passengerPageObserver = null;
@@ -4005,7 +4045,7 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
                         var clsCode = String(payload.trainClass || '').trim().toUpperCase();
                         var dateCardStableAfterSelect = false;
 
-                        for (var reExp = 0; reExp < 20; reExp++) {
+                        for (var reExp = 0; reExp < 15; reExp++) {
                             detectAndCloseIRCTCError();
                             if (isPleaseWaitLoaderVisible()) {
                                 await waitUntilLoaderGone(60000);
@@ -4157,12 +4197,12 @@ lastBookHadError = false;
                                     await liveProgress('BOOKING RETRY', 'Book Now retry (' + bookNowErrorRetryCount + ')...', 42);
 
                                     if (bookNowErrorRetryCount >= bookNowErrorRetryLimit) {
-                                        diagnosticLogs.push("Maximum confirmed BOOK error retries reached. Stopping safely.");
-                                        break;
-                                    }
+    diagnosticLogs.push("Maximum confirmed BOOK error retries reached. Stopping safely.");
+    break;
+}
 
-                                    await new Promise(function(r) { setTimeout(r, 1500); });
-                                    continue;
+await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+continue;
                                 }
 
                                 var stillOnTrainList = Array.from(document.querySelectorAll('button, a')).some(function(b) {
@@ -4966,7 +5006,7 @@ if (isFirefoxWEB4PaymentCalculateFare) {
     var calculateFareBtn = null;
     var web4FareRetrySuccess = false;
     var fareTry = 0;
-    var web4FareRetryLimit = 20;
+    var web4FareRetryLimit = 15;
 
     function isWeb4FareBtnReady(btn) {
         if (!btn || !btn.isConnected) return false;
@@ -5065,10 +5105,10 @@ if (isFirefoxWEB4PaymentCalculateFare) {
                     20
                 );
                 closeAnyIRCTCErrors();
-                if (fareTry < web4FareRetryLimit) {
-                    await new Promise(function(resolve) { setTimeout(resolve, 2500); });
-                }
-                fareResponseDetected = true;
+if (fareTry < web4FareRetryLimit) {
+    await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
+}
+fareResponseDetected = true;
                 break;
             }
         }
@@ -5126,7 +5166,7 @@ function getIRCTCErrorStatus(text) {
 // FIRST CONTINUE RETRY (WEB / WEB2 / WEB3)
 if (!isFirefoxWEB4PaymentCalculateFare) {
     var firstRetry = 0;
-    var firstRetryLimit = 20;
+    var firstRetryLimit = 15;
     var firstWaitCycles = 0;
     var firstWaitCycleLimit = 480;
 
@@ -5176,9 +5216,8 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
                 return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
             }
 
-            // 2 second wait taaki toast clear ho aur button enable ho sake
-            await new Promise(function(r) { setTimeout(r, 3000); });
-            closeAnyIRCTCErrors();
+            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+closeAnyIRCTCErrors();
 
             var retryBtn1 = findContinueButton(false);
             if (retryBtn1) {
@@ -5228,7 +5267,7 @@ if (noSeatDetectedOnReview) {
 }
 var continueBtn2 = null;
 var secondFindRetry = 0;
-var secondFindLimit = 60;
+var secondFindLimit = 15;
 var secondFindWaitCycles = 0;
 var secondFindWaitCycleLimit = 400;
 
@@ -5253,10 +5292,10 @@ for (;;) {
         diagnosticLogs.push("Second Continue search error. Retry " + secondFindRetry + "/" + secondFindLimit);
         var detectedError2 = getIRCTCErrorStatus(document.body.innerText || '');
         await liveProgress(detectedError2.step, detectedError2.message, 20);
-        closeAnyIRCTCErrors();
-        await new Promise(function(r) { setTimeout(r, 2000); });
+closeAnyIRCTCErrors();
+await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
 
-        if (secondFindRetry >= secondFindLimit) {
+if (secondFindRetry >= secondFindLimit) {
             return { success: false, error: 'Second Continue button nahi mila after retries.', logs: diagnosticLogs };
         }
         continue;
@@ -5297,7 +5336,7 @@ if (isWEB4SecondContinue) {
 
 // SECOND CONTINUE RETRY - MAXIMUM 20 RETRIES
 var secondRetry = 0;
-var secondRetryLimit = 20;
+var secondRetryLimit = 15;
 var secondWaitCycles = 0;
 var secondWaitCycleLimit = 480;
 
@@ -5352,9 +5391,8 @@ if (
 
         closeAnyIRCTCErrors();
 
-        // 2 second wait taaki toast clear ho aur button dubara active ho sake
-        await new Promise(function(r) { setTimeout(r, 2000); });
-        closeAnyIRCTCErrors();
+await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+closeAnyIRCTCErrors();
 
         var retryBtn2 = isWEB4SecondContinue
             ? (findWeb4ContinueToPaymentBtn() || findContinueButton(isWEB4SecondContinue))
@@ -5779,12 +5817,12 @@ payAndBookBtn = isFirefoxWEB4Payment
                 }
 
                 if (payBookRetryAlreadyCounted) {
-                    if (payBookRetry >= payBookRetryLimit) {
-                        return { success: false, error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.', logs: diagnosticLogs };
-                    }
-                    await new Promise(function(resolve) { setTimeout(resolve, 1500); });
-                    continue;
-                }
+    if (payBookRetry >= payBookRetryLimit) {
+        return { success: false, error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.', logs: diagnosticLogs };
+    }
+    await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
+    continue;
+}
 
                 return {
                     success: false,
