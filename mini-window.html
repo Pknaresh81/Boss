@@ -999,43 +999,44 @@ if (
     });
 }
 
+let wlSubmitting = false;
+
 async function sendWLUserDecision(decision) {
-
     const card = document.getElementById('wl-confirm-card');
+    const proceedBtn = document.getElementById('wl-proceed-btn');
+    const cancelBtn = document.getElementById('wl-cancel-btn');
 
-    if (!activeWLWindowId) {
-        console.error('[WL] No active request.');
+    if (!activeWLWindowId || wlSubmitting) {
+        console.warn('[WL] No active request or already submitting.');
         return;
     }
 
+    wlSubmitting = true;
     const windowId = activeWLWindowId;
 
-    document.getElementById('wl-proceed-btn').disabled = true;
-    document.getElementById('wl-cancel-btn').disabled = true;
+    if (proceedBtn) proceedBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
 
     try {
-
         const result = await window.electronAPI.sendWLDecision(
             windowId,
             decision
         );
 
         if (result && result.success) {
-            card.style.display = 'none';
+            if (card) card.style.display = 'none';
             activeWLWindowId = null;
         } else {
             console.error('[WL] Decision response failed:', result);
-
-            document.getElementById('wl-proceed-btn').disabled = false;
-            document.getElementById('wl-cancel-btn').disabled = false;
+            if (proceedBtn) proceedBtn.disabled = false;
+            if (cancelBtn) cancelBtn.disabled = false;
         }
-
     } catch (error) {
-
         console.error('[WL] Decision send error:', error);
-
-        document.getElementById('wl-proceed-btn').disabled = false;
-        document.getElementById('wl-cancel-btn').disabled = false;
+        if (proceedBtn) proceedBtn.disabled = false;
+        if (cancelBtn) cancelBtn.disabled = false;
+    } finally {
+        wlSubmitting = false;
     }
 }
 
@@ -1044,18 +1045,22 @@ async function sendWLUserDecision(decision) {
 // =========================================
 
 document.addEventListener('click', (event) => {
-
-    if (event.target.closest('#wl-proceed-btn')) {
+    const proceedBtn = event.target.closest('#wl-proceed-btn');
+    if (proceedBtn && !proceedBtn.disabled) {
+        event.preventDefault();
+        event.stopPropagation();
         sendWLUserDecision('proceed');
         return;
     }
 
-    if (event.target.closest('#wl-cancel-btn')) {
+    const cancelBtn = event.target.closest('#wl-cancel-btn');
+    if (cancelBtn && !cancelBtn.disabled) {
+        event.preventDefault();
+        event.stopPropagation();
         sendWLUserDecision('cancel');
         return;
     }
-
-});
+}, true);
 
 // =========================================
 // QR PAYMENT POPUP LISTENER
@@ -2171,6 +2176,7 @@ document
     border-radius:7px;
     box-shadow:0 4px 14px rgba(0,0,0,0.65);
     z-index:2147483647;
+    pointer-events:auto;
     text-align:center;
     font-family:Segoe UI,sans-serif;
     -webkit-app-region:no-drag;

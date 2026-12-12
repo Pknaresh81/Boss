@@ -2575,7 +2575,7 @@ result = await this.page.evaluate(script);
                         var tatkalHour = isACClass ? 10 : 11;
                         var tatkalMinute = 0;
                         var tatkalSecond = 0;
-                        var tatkalExtraMs = 500;
+                        var tatkalExtraMs = 100;
                         diagnosticLogs.push("Tatkal timing detected.");
                         diagnosticLogs.push("Selected class: " + classForTiming);
                         diagnosticLogs.push("Tatkal opening time: " + (tatkalHour === 10 ? "10:00:00 AM" : "11:00:00 AM"));
@@ -2685,7 +2685,8 @@ result = await this.page.evaluate(script);
                                 : Math.min(100, remainingMs);
                             await new Promise(function(r) { setTimeout(r, Math.max(20, stepSleep)); });
                         }
-                        await liveProgress('TATKAL OPEN', 'Booking in Progress...', 40);
+                    liveProgress('TATKAL OPEN', 'Booking in Progress...', 40).catch(function() {});
+                    targetCard = findFreshTrainCard() || targetCard;
                     }
 
                     var dateBoxes = Array.from(
@@ -2701,11 +2702,9 @@ result = await this.page.evaluate(script);
                         ) && bText.length < 40 && box.querySelectorAll('div.avl-date, div.pre-avl').length === 0;
                     });
                     if (targetDateBox) {
-                        try { targetDateBox.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-                        await new Promise(function(r) { setTimeout(r, 200); });
+                        try { targetDateBox.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
                         targetDateBox.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
                         diagnosticLogs.push("Journey date / availability box selected successfully for target train.");
-                        await new Promise(function(r) { setTimeout(r, 500); });
                     }
 
                     var isFirefoxWEB4 = String(payload.browserType || '').trim().toUpperCase() === 'WEB4';
@@ -2736,11 +2735,10 @@ if (isFirefoxWEB4) {
 
         var wClickable = wEl.closest('button, a, [role="button"], [role="radio"], td, label') || wEl;
         try { wClickable.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
-        await new Promise(function(r) { setTimeout(r, 150); });
         wClickable.click();
         web4ClassMatched = true;
         diagnosticLogs.push('WEB4: Class clicked -> ' + targetClass + ' (' + wTxt + ')');
-        await new Promise(function(r) { setTimeout(r, 600); });
+        await new Promise(function(r) { setTimeout(r, 150); });
         break;
     }
 
@@ -2867,11 +2865,9 @@ if (isFirefoxWEB4) {
                             });
                         }
 
-                        try { matchedClassBox.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
-                        await new Promise(function(r) { setTimeout(r, 150); });
+                        try { matchedClassBox.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}         
                         diagnosticLogs.push('CLICKING / EXPANDING REQUESTED CLASS: ' + targetClass);
-
-                        
+                    
 try {
     var classWasAlreadySelected = false;
     var stateNode = matchedClassBox;
@@ -2923,7 +2919,7 @@ try {
                         var classClickErrorMsg = '';
 
                         for (var clsPoll = 0; clsPoll < 12; clsPoll++) {
-                            await new Promise(function(r) { setTimeout(r, 250); });
+                            await new Promise(function(r) { setTimeout(r, 80); });
 
                             classClickErrorMsg = detectAndCloseIRCTCError();
                             if (classClickErrorMsg) break;
@@ -3047,7 +3043,7 @@ attempts++;
                             targetCard.innerText || targetCard.textContent || ''
                         );
                         if (hasAvlLoaded) break;
-                        await new Promise(function(r) { setTimeout(r, 250); });
+                        await new Promise(function(r) { setTimeout(r, 100); });
                     }
 
                     // SAFE JOURNEY DATE CARD SELECTOR
@@ -3184,7 +3180,7 @@ if (isFirefoxWEB4DateFlow) {
 
             var avlErrorHit = false;
             for (var wTick = 0; wTick < 6; wTick++) {
-                await new Promise(function(r) { setTimeout(r, 350); });
+                await new Promise(function(r) { setTimeout(r, 100); });
                 var errToast = detectAndCloseIRCTCError() || getWEB4ToastError();
                 if (errToast) {
                     avlErrorHit = true;
@@ -3236,14 +3232,14 @@ if (isFirefoxWEB4DateFlow) {
         if (classTab) {
             triggerRealWeb4Click(classTab.closest('button, a, [role="button"], [role="radio"], td, label') || classTab);
             diagnosticLogs.push('WEB4: Exact class [' + wantedWeb4Class + '] clicked.');
-            await new Promise(function(r) { setTimeout(r, 500); });
+            await new Promise(function(r) { setTimeout(r, 100); });
         }
 
         var exactBookBtn = null;
         for (var wbTry = 0; wbTry < 12; wbTry++) {
             classCard = getWeb4TrainContainer();
             if (!classCard) {
-                await new Promise(function(r) { setTimeout(r, 300); });
+                await new Promise(function(r) { setTimeout(r, 100); });
                 continue;
             }
 
@@ -3282,7 +3278,7 @@ if (isFirefoxWEB4DateFlow) {
             if (classTab && wbTry % 3 === 2) {
                 triggerRealWeb4Click(classTab.closest('button, a, [role="button"], [role="radio"], td, label') || classTab);
             }
-            await new Promise(function(r) { setTimeout(r, 300); });
+            await new Promise(function(r) { setTimeout(r, 100); });
         }
 
        if (exactBookBtn) {
@@ -3712,7 +3708,7 @@ if (!exactDateElement) {
         diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
         detectAndCloseIRCTCError();
 
-        // Error aate hi turant class re-select karke random 500-800ms wait karein
+        // Error aate hi turant class re-select karke random 300-800ms wait karein
         targetCard = findFreshTrainCard() || targetCard;
         clickClassToReExpandDateCard(targetCard);
         await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
@@ -3769,8 +3765,7 @@ if (!exactDateElement) {
         }
     } catch (_) {}
 
-    await new Promise(function(r) { setTimeout(r, 100); });
-    break;
+      break;
     }
   }
 }
@@ -4156,8 +4151,7 @@ lastBookHadError = false;
                         );
 
                         if (bookBtn && !btnDisabled) {
-                            try { bookBtn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-                            await new Promise(function(r) { setTimeout(r, 80); });
+                            try { bookBtn.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}                           
                             if (checkPassengerPage()) break;
 
                             diagnosticLogs.push("Attempt " + (bTry + 1) + ": Clicking Book Now...");
@@ -4924,7 +4918,7 @@ continue;
                 diagnosticLogs.push("UPI Selection Error: " + payErr.message);
             }
 
-            await new Promise(function(r) { setTimeout(r, 1000); });
+            await new Promise(function(r) { setTimeout(r, 200); });
 
            var loginModalOpen = document.querySelector('input[formcontrolname="userid"]');
 var isLoginModalVisible = Boolean(
@@ -5055,7 +5049,7 @@ if (isFirefoxWEB4PaymentCalculateFare) {
             return { success: false, error: 'Calculate Fare button nahi mila ya enabled nahi hua.', logs: diagnosticLogs };
         }
 
-        await new Promise(function(resolve) { setTimeout(resolve, 300); });
+        await new Promise(function(resolve) { setTimeout(resolve, 100); });
         fareTry++;
         diagnosticLogs.push('WEB4: Calculate Fare actual click attempt ' + fareTry + '/' + web4FareRetryLimit);
         clickWeb4FareBtn(calculateFareBtn);
@@ -5144,7 +5138,7 @@ fareResponseDetected = true;
     if (!continueBtn1) {
         return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
     }
-    await new Promise(function(r) { setTimeout(r, 500); });
+    await new Promise(function(r) { setTimeout(r, 100); });
     continueBtn1 = findContinueButton(false);
     if (!continueBtn1) {
         return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
@@ -5276,7 +5270,7 @@ for (;;) {
     if (secondFindWaitCycles > secondFindWaitCycleLimit) {
         return { success: false, error: 'Second Continue search timeout.', logs: diagnosticLogs };
     }
-    await new Promise(function(r) { setTimeout(r, 250); });
+    await new Promise(function(r) { setTimeout(r, 80); });
 
     var txt2 = (document.body.innerText || '').toLowerCase();
 
@@ -5345,7 +5339,7 @@ for (;;) {
     if (secondWaitCycles > secondWaitCycleLimit) {
         return { success: false, error: 'Second Continue processing timeout.', logs: diagnosticLogs };
     }
-    await new Promise(function(r) { setTimeout(r, 500); });
+    await new Promise(function(r) { setTimeout(r, 150); });
     var liveReviewText = String(
     (document.body && (document.body.innerText || document.body.textContent)) || ''
 ).replace(/\s+/g, ' ');
@@ -5464,7 +5458,7 @@ closeAnyIRCTCErrors();
                         return txt.indexOf('MULTIPLE PAYMENT SERVICE') !== -1;
                     });
                     if (multiplePaymentService) break;
-                    await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 90); });
                 }
                 if (!multiplePaymentService) {
                     return { success: false, error: 'Multiple Payment Service option 180 seconds mein nahi mila.', logs: diagnosticLogs };
@@ -5494,7 +5488,7 @@ closeAnyIRCTCErrors();
                         return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase().indexOf('MULTIPLE PAYMENT SERVICE') !== -1;
                     });
                     if (freshMulti && isMultiplePaymentServiceActive(freshMulti)) break;
-                    await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 80); });
                 }
             }
 
@@ -5633,7 +5627,7 @@ closeAnyIRCTCErrors();
                     }
                 }
 
-                await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                await new Promise(function(resolve) { setTimeout(resolve, 80); });
             }
 
             if (!providerElement) {
@@ -5654,7 +5648,7 @@ closeAnyIRCTCErrors();
             } else {
                 providerElement.click();
             }
-            await new Promise(function(resolve) { setTimeout(resolve, 150); });
+            await new Promise(function(resolve) { setTimeout(resolve, 80); });
 
             if (isFirefoxWEB4Payment) {
                 var web4SelectionConfirmed = false;
@@ -5689,7 +5683,7 @@ closeAnyIRCTCErrors();
                     });
                     if (multiOption) {
                         multiOption.click();
-                        await new Promise(function(r) { setTimeout(r, 400); });
+                        await new Promise(function(r) { setTimeout(r, 90); });
                     }
                 }
                 var wantedProvider = String(activeProviderName || '').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -5704,7 +5698,7 @@ var retryProvider = isFirefoxWEB4Payment
                  });
                 if (!retryProvider) return false;
                 retryProvider.click();
-                await new Promise(function(r) { setTimeout(r, 500); });
+                await new Promise(function(r) { setTimeout(r, 100); });
                 return true;
             }
 
@@ -5738,7 +5732,7 @@ payAndBookBtn = isFirefoxWEB4Payment
     });
 
                     if (payAndBookBtn) break;
-                    await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 100); });
                 }
 
                 if (!payAndBookBtn) {
@@ -5757,7 +5751,7 @@ payAndBookBtn = isFirefoxWEB4Payment
                 var payBookSuccess = false;
                 var payWaitDeadline = Date.now() + 180000;
                 while (Date.now() < payWaitDeadline) {
-                    await new Promise(function(resolve) { setTimeout(resolve, 250); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 100); });
                     var payText = (document.body.innerText || '').toLowerCase();
                     if (payText.includes('high load') || payText.includes('unable to process') || payText.includes('please retry')) {
                         payBookRetryAlreadyCounted = true;
@@ -5771,7 +5765,7 @@ payAndBookBtn = isFirefoxWEB4Payment
                         if (payBookRetry >= payBookRetryLimit) {
                             return { success: false, error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.', logs: diagnosticLogs };
                         }
-                        await new Promise(function(resolve) { setTimeout(resolve, 300); });
+                        await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
                         break;
                     }
 
