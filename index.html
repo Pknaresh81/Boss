@@ -1349,6 +1349,43 @@ body {
 
 <div class="mt-0 px-4 pb-4 pt-0 rounded-xl">
 
+
+    <!-- PROXY CONFIG (Clear Browser Data se pehle) -->
+  <div class="border-b border-slate-700/60 pb-4 space-y-2">
+    <h3 class="text-sm font-bold text-sky-400">
+      Proxy Settings
+    </h3>
+
+    <div class="flex flex-wrap gap-2 items-center">
+      <input
+        type="text"
+        id="proxy-input"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="45.12.34.56:8080:username:password ya IP:PORT"
+        class="flex-1 min-w-[260px] bg-slate-50 border border-slate-300 rounded p-2 text-slate-800"
+      />
+
+      <button
+        type="button"
+        onclick="saveProxySettings()"
+        class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 rounded font-bold">
+        Save Proxy
+      </button>
+
+      <button
+        type="button"
+        onclick="clearProxySettings()"
+        class="bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 rounded font-semibold">
+        Clear
+      </button>
+    </div>
+
+    <div id="proxy-status" class="text-xs text-slate-400" aria-live="polite">
+      Proxy not set
+    </div>
+  </div>
+
   <h3 class="text-sm font-bold text-sky-400 mb-3 border-b border-slate-200 pb-3">
         Clear Browser Data
     </h3>
@@ -2657,7 +2694,8 @@ browserType:
     journeyDate:
         ticket.journeyDate ||
         ticket.bookingDate ||
-        ""
+        "",
+        proxy: loadStorage('Boss_proxy_config', null),
 };
 
 
@@ -2909,6 +2947,8 @@ console.log("[QUOTA 2] ticket =", ticket);
 
         confirmedOnly:
             ticket.confirmedOnly !== false,
+
+            proxy: loadStorage('Boss_proxy_config', null),
 
         passengers:
             Array.isArray(ticket.passengers)
@@ -3897,6 +3937,113 @@ async function prepareDashboardBrowsers() {
     }
 }
 
+
+function parseProxyString(raw) {
+    const input = String(raw || '').trim();
+    if (!input) return null;
+
+    let protocol = '';
+    let body = input;
+    const protoMatch = input.match(/^(https?|socks5):\/\//i);
+    if (protoMatch) {
+        protocol = protoMatch[1].toLowerCase() + '://';
+        body = input.slice(protoMatch[0].length);
+    }
+
+    if (body.includes('@')) {
+        const atIdx = body.lastIndexOf('@');
+        const authPart = body.slice(0, atIdx);
+        const hostPart = body.slice(atIdx + 1);
+        const colonIdx = authPart.indexOf(':');
+        const user = colonIdx >= 0 ? authPart.slice(0, colonIdx) : authPart;
+        const pass = colonIdx >= 0 ? authPart.slice(colonIdx + 1) : '';
+        return { raw: input, host: protocol + hostPart, user, pass };
+    }
+
+    const parts = body.split(':');
+    if (parts.length >= 4) {
+        const [host, port, user, ...passParts] = parts;
+        return {
+            raw: input,
+            host: `${protocol}${host}:${port}`,
+            user,
+            pass: passParts.join(':')
+        };
+    }
+
+    if (parts.length === 2) {
+        return {
+            raw: input,
+            host: `${protocol}${parts[0]}:${parts[1]}`,
+            user: '',
+            pass: ''
+        };
+    }
+
+    return null;
+}
+
+const PROXY_STORAGE_KEY = "Boss_proxy_config";
+
+function saveProxySettings() {
+    const inputEl = document.getElementById("proxy-input");
+    const statusEl = document.getElementById("proxy-status");
+    const rawVal = String(inputEl?.value || "").trim();
+
+    if (!rawVal) {
+        clearProxySettings();
+        return;
+    }
+
+    const parsed = parseProxyString(rawVal);
+    if (!parsed) {
+        if (statusEl) {
+            statusEl.textContent = "Invalid format (use IP:PORT or IP:PORT:USER:PASS)";
+        }
+        return;
+    }
+
+    try {
+        saveStorage(PROXY_STORAGE_KEY, parsed);
+        const verify = loadStorage(PROXY_STORAGE_KEY, null);
+        if (!verify?.host) {
+            throw new Error("Verify failed");
+        }
+        if (statusEl) {
+            statusEl.textContent = `Saved: ${parsed.host}${parsed.user ? ` (Auth: ${parsed.user})` : ""}`;
+        }
+    } catch (err) {
+        console.error("[PROXY SAVE ERROR]", err);
+        if (statusEl) {
+            statusEl.textContent = "Proxy save nahi ho saki (storage scope check karein).";
+        }
+    }
+}
+
+function clearProxySettings() {
+    const inputEl = document.getElementById("proxy-input");
+    const statusEl = document.getElementById("proxy-status");
+    if (inputEl) inputEl.value = "";
+    saveStorage(PROXY_STORAGE_KEY, null);
+    if (statusEl) statusEl.textContent = "Proxy cleared";
+}
+
+function loadProxySettings() {
+    const inputEl = document.getElementById("proxy-input");
+    const statusEl = document.getElementById("proxy-status");
+    const saved = loadStorage(PROXY_STORAGE_KEY, null);
+
+    if (saved && saved.host) {
+        if (inputEl) inputEl.value = saved.raw || saved.host;
+        if (statusEl) {
+            statusEl.textContent = `Active: ${saved.host}${saved.user ? ` (Auth: ${saved.user})` : ""}`;
+        }
+    } else {
+        if (inputEl) inputEl.value = "";
+        if (statusEl) statusEl.textContent = "Proxy not set";
+    }
+}
+
 /* =========================================================
    INITIALIZE
 ========================================================= */
@@ -4211,7 +4358,9 @@ function toggleTab(tabName, startup = false) {
     // Selected tab show
     targetTab.style.display = 'block';
     targetTab.classList.add('active');
-
+    if (tabName === 'settings' && typeof loadProxySettings === 'function') {
+        loadProxySettings();
+    }
 
     activeDashboardTab = tabName;
     dashboardIsExpanded = true;

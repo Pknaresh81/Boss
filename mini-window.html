@@ -27,7 +27,7 @@
             font-family: "Segoe UI", sans-serif;
             font-size: 10.5px;
 
-            overflow: hidden;
+            overflow: visible;
 
             border: 1.5px solid #D4AF37;
             border-radius: 6px;
@@ -287,6 +287,10 @@
             margin-bottom: 5px;
 
             font-size: 8.5px;
+        }
+
+        .ip-row {
+            margin-bottom: 5px;
         }
 
         .irctc-box:hover {
@@ -596,6 +600,19 @@
 
     </div>
 
+    <div class="ip-row">
+
+        <select
+            id="mini-ip"
+            class="field-value">
+
+            <option value="">
+                Home IP
+            </option>
+
+        </select>
+
+    </div>
 
     <!-- =========================================
          BROWSER BUTTONS
@@ -680,6 +697,7 @@ let currentWindowId = null;
 let automationRunning = false;
 let automationTargetBrowser = null;
 let finalBookingDisplayed = false;
+let selectedMiniProxy = null; // null = Home IP
     
 
         // =========================================
@@ -1438,8 +1456,49 @@ if (title) {
     "READY"
 );
 
- }
+// =========================================
+// IP DROPDOWN (DEFAULT: HOME IP)
+// =========================================
 
+ const ipSelect = document.getElementById("mini-ip");
+selectedMiniProxy = null;
+
+if (ipSelect) {
+    ipSelect.innerHTML = '<option value="">Home IP</option>';
+
+    const listFromTicket = Array.isArray(ticket.miniProxyList)
+        ? ticket.miniProxyList
+        : [];
+
+    const candidates = [...listFromTicket];
+    if (ticket.proxy && ticket.proxy.host) {
+        candidates.push(ticket.proxy);
+    }
+
+    const seen = new Set();
+    candidates.forEach((p, idx) => {
+        const host = typeof p === "string" ? p : (p?.host || p?.ip || "");
+        const user = typeof p === "object" ? (p?.user || "") : "";
+        const raw = typeof p === "object" ? (p?.raw || "") : host;
+        if (!host) return;
+
+        const key = String(raw || `${host}|${user}`);
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = user ? `${host} (${user})` : host;
+        opt.dataset.proxy = JSON.stringify(
+            typeof p === "object" ? { ...p, host } : { host, raw: host }
+        );
+        ipSelect.appendChild(opt);
+    });
+
+    ipSelect.value = "";
+    currentTicket.proxy = null;
+}
+        }
 
         // =========================================
         // IRCTC CHANGE
@@ -1503,6 +1562,36 @@ if (title) {
                 }
             );
 
+            document
+            .getElementById("mini-ip")
+            .addEventListener(
+                "change",
+                (event) => {
+                    if (!currentTicket) return;
+
+                    const sel = event.target;
+                    const opt = sel.options[sel.selectedIndex];
+
+                    if (!sel.value || !opt?.dataset?.proxy) {
+                        selectedMiniProxy = null;
+                        currentTicket.proxy = null;
+                    } else {
+                        try {
+                            const parsed = JSON.parse(opt.dataset.proxy);
+                            selectedMiniProxy = parsed;
+                            currentTicket.proxy = parsed;
+                        } catch (_) {
+                            selectedMiniProxy = null;
+                            currentTicket.proxy = null;
+                        }
+                    }
+
+                    console.log(
+                        "[MINI WINDOW] IP selected:",
+                        selectedMiniProxy ? selectedMiniProxy.host : "Home IP"
+                    );
+                }
+            );
 
         // =========================================
         // PAIR
@@ -1520,15 +1609,21 @@ if (title) {
 
 
                     try {
+                        const pairPayload = {
+                            ...currentTicket,
+                            proxy: currentTicket.proxy ?? selectedMiniProxy ?? null,
+                            miniProxyList: Array.isArray(currentTicket.miniProxyList) && currentTicket.miniProxyList.length
+                                ? currentTicket.miniProxyList
+                                : (Array.isArray(window.__lastMiniProxyList) ? window.__lastMiniProxyList : [])
+                        };
 
                         const response =
                             await window.electronAPI
                                 .openMiniAutomationWindow(
-                                    currentTicket,
+                                    pairPayload,
                                     currentTicketIndex
                                 );
-
-
+               
                         console.log(
                             "[MINI WINDOW] Pair opened:",
                             response
@@ -1762,6 +1857,8 @@ payment:
 
     confirmedOnly:
         currentTicket.confirmedOnly !== false,
+        
+    proxy: selectedMiniProxy, // Home IP = null, proxy selected = object
 
     passengers:
         Array.isArray(

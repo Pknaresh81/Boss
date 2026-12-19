@@ -36,6 +36,217 @@ let miniAutomationWindowsByBrowser = new Map();
 const managedBrowserInstances = new Map();
 const managedBrowserProcesses = new Map();
 const profileResetInProgress = new Set();
+const activeProxyByBrowser = new Map();
+let cachedMiniProxyList = [];
+
+const http = require('http');
+const net = require('net');
+const proxyForwarders = new Map();
+
+function stopLocalProxyForwarder(browserType) {
+    const old = proxyForwarders.get(browserType);
+    if (old) {
+        try { old.close(); } catch (_) {}
+        proxyForwarders.delete(browserType);
+    }
+}
+
+async function startLocalProxyForwarder(browserType, proxyConfig) {
+    stopLocalProxyForwarder(browserType);
+    if (!proxyConfig?.server || !proxyConfig?.username) {
+        return proxyConfig?.server || null;
+    }
+
+    const parsedUrl = new URL(proxyConfig.server);
+    const upstreamHost = parsedUrl.hostname;
+    const upstreamPort = Number(parsedUrl.port || 80);
+    const authHeader = 'Basic ' + Buffer.from(
+        `${proxyConfig.username}:${proxyConfig.password}`
+    ).toString('base64');
+
+    const server = http.createServer((req, res) => {
+        const opts = {
+            host: upstreamHost,
+            port: upstreamPort,
+            method: req.method,
+            path: req.url,
+            headers: {
+                ...req.headers,
+                'Proxy-Authorization': authHeader
+            }
+        };
+        const upReq = http.request(opts, (upRes) => {
+            res.writeHead(upRes.statusCode || 502, upRes.headers);
+            upRes.pipe(res);
+        });
+        upReq.on('error', () => {
+            if (!res.headersSent) res.writeHead(502);
+            res.end('Proxy error');
+        });
+        req.pipe(upReq);
+    });
+
+    server.on('connect', (req, clientSocket, head) => {
+        const [host, port] = String(req.url || '').split(':');
+        const targetPort = port || 443;
+        const upSocket = net.connect(upstreamPort, upstreamHost, () => {
+            upSocket.write(
+                `CONNECT ${host}:${targetPort} HTTP/1.1\r\n` +
+                `Host: ${host}:${targetPort}\r\n` +
+                `Proxy-Authorization: ${authHeader}\r\n\r\n`
+            );
+
+            let buffer = Buffer.alloc(0);
+            const onData = (chunk) => {
+                buffer = Buffer.concat([buffer, chunk]);
+                const headerEnd = buffer.indexOf('\r\n\r\n');
+                if (headerEnd === -1) return;
+
+                upSocket.off('data', onData);
+                const statusLine = buffer.slice(0, headerEnd).toString('utf8');
+                const rest = buffer.slice(headerEnd + 4);
+
+                if (/HTTP\/1\.[01]\s+200/i.test(statusLine)) {
+                    clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                    if (head?.length) upSocket.write(head);
+                    if (rest.length) clientSocket.write(rest);
+                    clientSocket.pipe(upSocket);
+                    upSocket.pipe(clientSocket);
+                } else {
+                    clientSocket.end();
+                    upSocket.destroy();
+                }
+            };
+            upSocket.on('data', onData);
+        });
+
+        upSocket.on('error', () => clientSocket.destroy());
+        clientSocket.on('error', () => upSocket.destroy());
+    });
+
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+    });
+
+    const localPort = server.address().port;
+    proxyForwarders.set(browserType, server);
+    return `http://127.0.0.1:${localPort}`;
+}
+
+function normalizeProxyConfig(proxy) {
+    if (!proxy || typeof proxy !== 'object') return null;
+
+    let rawHost = String(proxy.host || '').trim();
+    if (!rawHost) return null;
+
+    let protocol = '';
+    const match = rawHost.match(/^(https?|socks5):\/\//i);
+    if (match) {
+        protocol = match[1].toLowerCase() + '://';
+        rawHost = rawHost.slice(match[0].length);
+    } else {
+        protocol = 'http://';
+    }
+
+    return {
+        server: `${protocol}${rawHost}`,
+        hostOnly: rawHost,
+        username: String(proxy.user || '').trim(),
+        password: String(proxy.pass || ''),
+        raw: String(proxy.raw || `${protocol}${rawHost}`)
+    };
+}
+
+async function syncBrowserProxyState(config, incomingRawProxy) {
+    const type = config.type;
+    const hadProxy = activeProxyByBrowser.has(type);
+    const previousProxy = activeProxyByBrowser.get(type) || null;
+
+    if (incomingRawProxy === null) {
+        if (hadProxy) {
+            activeProxyByBrowser.delete(type);
+            if (type !== 'WEB4' && await isBrowserDebugReady(config)) {
+                const runningBrowser = await puppeteer.connect({
+                    browserURL: `http://127.0.0.1:${config.port}`,
+                    defaultViewport: null,
+                    protocolTimeout: 30 * 60 * 1000
+                });
+                await runningBrowser.close();
+                await waitForBrowserDebug(config, 10000, 300);
+            }
+        }
+        return null;
+    }
+
+    const incomingProxy = normalizeProxyConfig(incomingRawProxy);
+    if (!incomingProxy) {
+        return previousProxy;
+    }
+
+    activeProxyByBrowser.set(type, incomingProxy);
+
+    const proxyChanged = previousProxy?.server !== incomingProxy.server;
+    if (proxyChanged && type !== 'WEB4' && await isBrowserDebugReady(config)) {
+        const runningBrowser = await puppeteer.connect({
+            browserURL: `http://127.0.0.1:${config.port}`,
+            defaultViewport: null,
+            protocolTimeout: 30 * 60 * 1000
+        });
+        await runningBrowser.close();
+        await waitForBrowserDebug(config, 10000, 300);
+    }
+
+    return incomingProxy;
+}
+
+const proxyAuthBoundBrowsers = new WeakSet();
+
+async function applyProxyAuthToBrowser(browser, page, proxyConfig) {
+    if (!proxyConfig?.username) return;
+
+    if (/^socks5:\/\//i.test(String(proxyConfig.server || ''))) {
+        console.warn('[PROXY] SOCKS5 username/password auth Chromium me unstable ho sakta hai. HTTP/HTTPS ya local forwarding proxy use karein.');
+    }
+
+    const authPayload = {
+        username: proxyConfig.username,
+        password: proxyConfig.password
+    };
+
+    if (page && typeof page.authenticate === 'function') {
+        await page.authenticate(authPayload).catch(() => {});
+    }
+
+    if (browser && typeof browser.pages === 'function') {
+        const pages = await browser.pages().catch(() => []);
+        for (const p of pages) {
+            if (p && p !== page && typeof p.authenticate === 'function') {
+                await p.authenticate(authPayload).catch(() => {});
+            }
+        }
+    }
+
+    if (browser && typeof browser.on === 'function' && !proxyAuthBoundBrowsers.has(browser)) {
+        proxyAuthBoundBrowsers.add(browser);
+        browser.on('targetcreated', async (target) => {
+            try {
+                const currentProxy = browser.__bossActiveProxy || authPayload;
+                const newPage = await target.page();
+                if (newPage && typeof newPage.authenticate === 'function') {
+                    await newPage.authenticate({
+                        username: currentProxy.username,
+                        password: currentProxy.password
+                    }).catch(() => {});
+                }
+            } catch (_) {}
+        });
+    }
+
+    if (browser) {
+        browser.__bossActiveProxy = authPayload;
+    }
+}
 
 async function cleanupBossProfileAfterClose(config) {
 
@@ -765,11 +976,34 @@ ipcMain.handle(
                 .trim()
                 .toUpperCase();
 
+            const normalizedProxy = normalizeProxyConfig(ticketData?.proxy);
+            if (normalizedProxy) {
+                activeProxyByBrowser.set(browserType, normalizedProxy);
+            }
+
+            const rawList = Array.isArray(ticketData?.miniProxyList)
+                ? ticketData.miniProxyList
+                : [];
+
+            if (rawList.length > 0) {
+                cachedMiniProxyList = rawList;
+            } else if (ticketData?.proxy && cachedMiniProxyList.length === 0) {
+                cachedMiniProxyList = [ticketData.proxy];
+            }
+
+            const incomingProxyList = rawList.length > 0
+                ? rawList
+                : cachedMiniProxyList;
+
+            console.log(
+                `[PAIR IP DEBUG ${browserType}] raw=${rawList.length} cached=${cachedMiniProxyList.length} final=${incomingProxyList.length}`
+            );
+
             const miniWin =
     new BrowserWindow({
 
         width: 290,
-        height: 180,
+        height: 210,
 
         parent: null,
         modal: false,
@@ -826,7 +1060,8 @@ ipcMain.handle(
                     windowId,
                     ticketData: {
                         ...ticketData,
-                        browserType
+                        browserType,
+                        miniProxyList: incomingProxyList
                     },
                     ticketIndex,
                     browserType
@@ -1530,6 +1765,11 @@ const firefoxArgs = [
     `--new-window`
 ];
 
+const ffProxy = activeProxyByBrowser.get('WEB4');
+if (ffProxy?.server) {
+    firefoxArgs.push(`--proxy-server=${ffProxy.server}`);
+}
+
 firefoxBrowser = await puppeteer.launch({
 
     browser: 'firefox',
@@ -1633,10 +1873,21 @@ const x =
     config.port === 9223 ? 455 :
     config.port === 9224 ? 910 : 0;
 
-const appUrl =
-    targetUrl && targetUrl !== 'about:home'
-        ? targetUrl
-        : 'https://www.irctc.co.in/nget/train-search';
+const hasAuthProxy = Boolean(activeProxyByBrowser.get(config.type)?.username);
+const appUrl = hasAuthProxy
+    ? 'about:blank'
+    : (
+        targetUrl && targetUrl !== 'about:home'
+            ? targetUrl
+            : 'https://www.irctc.co.in/nget/train-search'
+    );
+
+    const activeProxy = activeProxyByBrowser.get(config.type);
+const effectiveProxyServer = activeProxy?.server
+    ? (activeProxy.username
+        ? await startLocalProxyForwarder(config.type, activeProxy)
+        : activeProxy.server)
+    : null;
 
 const child = spawn(
     config.exePath,
@@ -1651,7 +1902,8 @@ const child = spawn(
         '--no-default-browser-check',
         '--disable-sync',
         '--no-first-run',
-        '--disable-default-apps'
+        '--disable-default-apps',
+        ...(effectiveProxyServer ? [`--proxy-server=${effectiveProxyServer}`] : []),
     ],
     {
         detached: true,
@@ -2523,6 +2775,8 @@ try {
             const userDataDir =
                 config.userDataDir;
 
+            const activeProxy = await syncBrowserProxyState(config, bookingData?.proxy);
+
             const targetUrl =
     config.type === 'WEB4'
         ? 'https://www.irctc.co.in/eticket/train-search'
@@ -2642,6 +2896,8 @@ try {
         );
     }
 
+    await applyProxyAuthToBrowser(browser, page, activeProxy);
+
     if (!page.url() || page.url() === 'about:blank') {
         await page.goto(targetUrl, {
             waitUntil: 'domcontentloaded',
@@ -2658,6 +2914,7 @@ try {
         document.documentElement.style.zoom = String(z);
     }, zoomLevel).catch(() => {});
 
+    await applyProxyAuthToBrowser(browser, page, activeProxy); 
 } catch (pageError) {
 
     console.error(
@@ -3936,18 +4193,36 @@ console.log(
 
             const userDataDir =
                 config.userDataDir;
-
-            
+                     
 const targetUrl =
     config.type === 'WEB4'
         ? 'https://www.irctc.co.in/eticket/train-search'
         : 'https://www.irctc.co.in/nget/train-search';
 
+        const hasExplicitProxyKey =
+                Object.prototype.hasOwnProperty.call(payload?.ticketData || {}, 'proxy') ||
+                Object.prototype.hasOwnProperty.call(payload || {}, 'proxy');
+            const rawTatkalProxy =
+                Object.prototype.hasOwnProperty.call(payload?.ticketData || {}, 'proxy')
+                    ? payload.ticketData.proxy
+                    : (Object.prototype.hasOwnProperty.call(payload || {}, 'proxy') ? payload.proxy : undefined);
+
+            const syncedTatkalProxy = hasExplicitProxyKey
+                ? await syncBrowserProxyState(config, rawTatkalProxy)
+                : (activeProxyByBrowser.get(config.type) || null);
 
             console.log(
                 `[${config.type}] Port=${port} Profile=${userDataDir}`
             );
 
+            if (!(await isBrowserDebugReady(config))) {
+                const relaunchResult = await launchBrowser(config, targetUrl);
+                if (!relaunchResult.success) {
+                    throw new Error(
+                        relaunchResult.error || `${config.name} relaunch nahi ho saka.`
+                    );
+                }
+            }
 
 // ==========================================
 // WEB4 - FIREFOX SESSION
@@ -4064,6 +4339,12 @@ if (!page) {
         `[${config.type}] Existing page selected: ${await page.url()}`
     );
 
+    const preTatkalProxy =
+        normalizeProxyConfig(payload?.ticketData?.proxy || payload?.proxy) ||
+        activeProxyByBrowser.get(config.type) ||
+        null;
+    await applyProxyAuthToBrowser(browser, page, preTatkalProxy);
+
     if (
         !page.url() ||
         page.url() === 'about:blank'
@@ -4151,6 +4432,9 @@ if (!page) {
                 payload.ticketData ||
                 payload ||
                 {};
+
+    const tatkalProxy = syncedTatkalProxy || activeProxyByBrowser.get(config.type) || null;
+            await applyProxyAuthToBrowser(browser, page, tatkalProxy);
 
             const apiEngine =
     new APIEngine(
@@ -4365,6 +4649,10 @@ ipcMain.handle(
             const config =
                 getBrowserConfig(browserType);
 
+                const ticketProxy = normalizeProxyConfig(ticketData?.proxy);
+            if (ticketProxy) {
+                activeProxyByBrowser.set(config.type, ticketProxy);
+            }
             
 const targetUrl =
     config.type === 'WEB4'
