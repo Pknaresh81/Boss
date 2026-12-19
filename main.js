@@ -46,9 +46,32 @@ const proxyForwarders = new Map();
 function stopLocalProxyForwarder(browserType) {
     const old = proxyForwarders.get(browserType);
     if (old) {
-        try { old.close(); } catch (_) {}
+        try {
+            if (typeof old.closeAllConnections === 'function') {
+                old.closeAllConnections();
+            }
+            old.close();
+        } catch (_) {}
         proxyForwarders.delete(browserType);
     }
+}
+
+function parseConnectTarget(rawUrl) {
+    const val = String(rawUrl || '').trim();
+    if (val.startsWith('[')) {
+        const closeIdx = val.indexOf(']');
+        if (closeIdx !== -1) {
+            const host = val.slice(0, closeIdx + 1);
+            const port = val.slice(closeIdx + 1).replace(/^:/, '') || '443';
+            return { host, port };
+        }
+    }
+    const idx = val.lastIndexOf(':');
+    if (idx === -1) return { host: val, port: '443' };
+    return {
+        host: val.slice(0, idx),
+        port: val.slice(idx + 1) || '443'
+    };
 }
 
 async function startLocalProxyForwarder(browserType, proxyConfig) {
@@ -57,9 +80,21 @@ async function startLocalProxyForwarder(browserType, proxyConfig) {
         return proxyConfig?.server || null;
     }
 
-    const parsedUrl = new URL(proxyConfig.server);
+    let parsedUrl;
+    try {
+        parsedUrl = new URL(proxyConfig.server);
+    } catch (_) {
+        return proxyConfig.server;
+    }
+
+    const scheme = parsedUrl.protocol.replace(':', '').toLowerCase();
+    // SOCKS proxies ko local HTTP CONNECT forwarder se wrap nahi karna chahiye
+    if (scheme === 'socks5' || scheme === 'socks4') {
+        return proxyConfig.server;
+    }
+
     const upstreamHost = parsedUrl.hostname;
-    const upstreamPort = Number(parsedUrl.port || 80);
+    const upstreamPort = Number(parsedUrl.port || (scheme === 'https' ? 443 : 80));
     const authHeader = 'Basic ' + Buffer.from(
         `${proxyConfig.username}:${proxyConfig.password}`
     ).toString('base64');
@@ -87,8 +122,7 @@ async function startLocalProxyForwarder(browserType, proxyConfig) {
     });
 
     server.on('connect', (req, clientSocket, head) => {
-        const [host, port] = String(req.url || '').split(':');
-        const targetPort = port || 443;
+        const { host, port: targetPort } = parseConnectTarget(req.url);
         const upSocket = net.connect(upstreamPort, upstreamHost, () => {
             upSocket.write(
                 `CONNECT ${host}:${targetPort} HTTP/1.1\r\n` +
@@ -137,23 +171,37 @@ async function startLocalProxyForwarder(browserType, proxyConfig) {
 function normalizeProxyConfig(proxy) {
     if (!proxy || typeof proxy !== 'object') return null;
 
-    let rawHost = String(proxy.host || '').trim();
+    let rawHost = String(proxy.host || proxy.server || '').trim();
     if (!rawHost) return null;
 
-    let protocol = '';
-    const match = rawHost.match(/^(https?|socks5):\/\//i);
-    if (match) {
-        protocol = match[1].toLowerCase() + '://';
-        rawHost = rawHost.slice(match[0].length);
-    } else {
-        protocol = 'http://';
+    let protocol = 'http://';
+    const protoMatch = rawHost.match(/^(https?|socks5|socks4):\/\//i);
+    if (protoMatch) {
+        protocol = protoMatch[1].toLowerCase() + '://';
+        rawHost = rawHost.slice(protoMatch[0].length).trim();
     }
+
+    let user = String(proxy.user ?? proxy.username ?? '').trim();
+    let pass = String(proxy.pass ?? proxy.password ?? '');
+
+    if (rawHost.includes('@')) {
+        const atIdx = rawHost.lastIndexOf('@');
+        const authPart = rawHost.slice(0, atIdx);
+        rawHost = rawHost.slice(atIdx + 1).trim();
+        if (!user) {
+            const colonIdx = authPart.indexOf(':');
+            user = colonIdx >= 0 ? authPart.slice(0, colonIdx) : authPart;
+            if (!pass && colonIdx >= 0) pass = authPart.slice(colonIdx + 1);
+        }
+    }
+
+    if (!rawHost) return null;
 
     return {
         server: `${protocol}${rawHost}`,
         hostOnly: rawHost,
-        username: String(proxy.user || '').trim(),
-        password: String(proxy.pass || ''),
+        username: user,
+        password: pass,
         raw: String(proxy.raw || `${protocol}${rawHost}`)
     };
 }
@@ -166,6 +214,7 @@ async function syncBrowserProxyState(config, incomingRawProxy) {
     if (incomingRawProxy === null) {
         if (hadProxy) {
             activeProxyByBrowser.delete(type);
+            stopLocalProxyForwarder(type);
             if (type !== 'WEB4' && await isBrowserDebugReady(config)) {
                 const runningBrowser = await puppeteer.connect({
                     browserURL: `http://127.0.0.1:${config.port}`,
@@ -4718,7 +4767,7 @@ app.on('before-quit', () => {
         const browserType of
         ['WEB', 'WEB2', 'WEB3']
     ) {
-
+    stopLocalProxyForwarder(browserType);
         const state =
             getCaptchaState(browserType);
 
