@@ -1238,6 +1238,17 @@ async autoLogin(username, password) {
                 15
             );
        } catch (loginWaitError) {
+            if (isFirefoxWEB4) {
+                const web4LoginErr = await this.page.evaluate(() => {
+                    const nodes = Array.from(document.querySelectorAll('.ui-toast-detail, [role="alert"], .toast-message'));
+                    const hit = nodes.find(n => /high load|unable to process|please retry|invalid/i.test(n.innerText || n.textContent || ''));
+                    return hit ? (hit.innerText || hit.textContent || '').trim() : '';
+                }).catch(() => '');
+                if (web4LoginErr) {
+                    this.sendBookingStatus(web4LoginErr, 'LOGIN ERROR', 10);
+                    throw new Error(`Login Failed: ${web4LoginErr}`);
+                }
+            }
             throw new Error('Login Failed');
         }
     } catch (signInError) {
@@ -2108,6 +2119,22 @@ result = await this.page.evaluate(script);
             return '';
         }
 
+        function detectIRCTCLogoutOrErrorPage() {
+            var href = String((window.location && window.location.href) || '').toLowerCase();
+            var txt = String((document.body && (document.body.innerText || document.body.textContent)) || '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+
+            if (href.indexOf('/nget/error') !== -1 || txt.indexOf('sorry!!! please try again') !== -1 || txt.indexOf('click here to login') !== -1) {
+                return 'IRCTC session expired / error page (/nget/error).';
+            }
+            if (txt.indexOf('session expired') !== -1 || txt.indexOf('please login to continue') !== -1) {
+                return 'IRCTC session logged out.';
+            }
+            return '';
+        }
+
         async function liveProgress(step, message, percentage) {
             diagnosticLogs.push('[LIVE PROGRESS] ' + step + ': ' + message);
             console.log('[LIVE PROGRESS DEBUG] Sending:', step, message, percentage);
@@ -2497,7 +2524,83 @@ result = await this.page.evaluate(script);
 
                 var bodyTxt = (document.body.innerText || document.body.textContent || '');
                 var bodyMatch = bodyTxt.match(irctcErrorPattern);
-                return bodyMatch ? bodyMatch[0] : '';
+                if (bodyMatch) return bodyMatch[0];
+                var web4Toast = getWEB4ToastError();
+                if (web4Toast) {
+                    closeAnyIRCTCErrors();
+                    return web4Toast;
+                }
+                return '';
+            }
+
+            async function clickModifySearchAndWait() {
+                var isVisibleEl = function(el) {
+                    if (!el || !el.isConnected) return false;
+                    var st = window.getComputedStyle(el);
+                    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+                    var r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0;
+                };
+
+                // 1. Pencil icon (Modify Search open karne ke liye)
+                var pencilIcon = Array.from(document.querySelectorAll('span.fa-pencil, i.fa-pencil, .fa.fa-pencil')).find(isVisibleEl);
+                var pencilTarget = pencilIcon
+                    ? (pencilIcon.closest('button, a, [role="button"]') || pencilIcon)
+                    : Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(b) {
+                        if (!isVisibleEl(b)) return false;
+                        var t = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                        return t === 'MODIFY SEARCH' || t.indexOf('MODIFY SEARCH') !== -1;
+                    });
+
+                if (!pencilTarget) {
+                    diagnosticLogs.push('MODIFY SEARCH pencil icon nahi mila.');
+                    return false;
+                }
+
+                try { pencilTarget.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                pencilTarget.click();
+                diagnosticLogs.push('Modify Search pencil icon clicked -> waiting for Search Trains button...');
+
+                // 2. Search Trains button ka wait aur click
+                var searchTrainsBtn = null;
+                for (var sWait = 0; sWait < 20; sWait++) {
+                    await new Promise(function(r) { setTimeout(r, 200); });
+                    var searchSpan = Array.from(document.querySelectorAll('button span, a span, span')).find(function(sp) {
+                        if (!isVisibleEl(sp)) return false;
+                        var txt = (sp.innerText || sp.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                        return txt === 'SEARCH TRAINS';
+                    });
+                    searchTrainsBtn = searchSpan
+                        ? searchSpan.closest('button, a, [role="button"]')
+                        : Array.from(document.querySelectorAll('button')).find(function(b) {
+                            if (!isVisibleEl(b)) return false;
+                            var txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                            return txt === 'SEARCH TRAINS' || txt.indexOf('SEARCH TRAINS') !== -1;
+                        });
+                    if (searchTrainsBtn && !searchTrainsBtn.disabled && searchTrainsBtn.getAttribute('aria-disabled') !== 'true') {
+                        break;
+                    }
+                    searchTrainsBtn = null;
+                }
+
+                if (!searchTrainsBtn) {
+                    diagnosticLogs.push('Modify Search ke baad Search Trains button nahi mila.');
+                    return false;
+                }
+
+                try { searchTrainsBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                searchTrainsBtn.click();
+                diagnosticLogs.push('Search Trains clicked after Modify Search -> waiting for fresh train list...');
+
+                // 3. Fresh train list load hone ka wait
+                for (var lWait = 0; lWait < 25; lWait++) {
+                    await new Promise(function(r) { setTimeout(r, 300); });
+                    if (findFreshTrainCard()) {
+                        diagnosticLogs.push('Fresh train list loaded after Modify Search.');
+                        return true;
+                    }
+                }
+                return true;
             }
 
             function findFreshTrainCard() {
@@ -2976,32 +3079,34 @@ if (!classClickErrorMsg && !dateBoxesVisible) {
                         if (classClickErrorMsg) {
                             classErrorRetryCount++;
                             var isHighLoadClassErr = /high load/i.test(classClickErrorMsg);
-                            var classErrPrefix = isHighLoadClassErr
-                                ? 'HIGHLOAD ERROR'
-                                : 'UNABLE TO PROCESS ERROR';
+                            var classBlock = Math.ceil(classErrorRetryCount / 3);
+                            var classBlockTry = ((classErrorRetryCount - 1) % 3) + 1;
                             var classRetryMsg =
-                                classErrPrefix +
-                                ': (RETRY ' +
-                                classErrorRetryCount +
-                                ' / ' +
-                                classErrorRetryLimit +
-                                ')';
+                                (isHighLoadClassErr ? 'HIGHLOAD ERROR' : 'UNABLE TO PROCESS ERROR') +
+                                ' [BLOCK ' + classBlock + '/5, TRY ' + classBlockTry + '/3]' +
+                                ': (RETRY ' + classErrorRetryCount + ' / ' + classErrorRetryLimit + ')';
 
                             diagnosticLogs.push(classRetryMsg);
                             await liveProgress(
-                            isHighLoadClassErr ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
-                            'Booking in Progress...',
-                             31
-                             );
+                                isHighLoadClassErr ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
+                                'Class retry ' + classErrorRetryCount + '/' + classErrorRetryLimit + ' (Block ' + classBlock + '/5)...',
+                                31
+                            );
                             detectAndCloseIRCTCError();
 
                             if (classErrorRetryCount >= classErrorRetryLimit) {
-    diagnosticLogs.push('STOP: Class selection error retries reached ' + classErrorRetryLimit + '.');
-    break;
-}
+                                diagnosticLogs.push('STOP: Class selection error retries reached ' + classErrorRetryLimit + '.');
+                                break;
+                            }
 
-await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
-attempts++;
+                            // Har 3 retry ke baad (3, 6, 9, 12) Modify Search se fresh train list lao
+                            if (classErrorRetryCount % 3 === 0) {
+                                await clickModifySearchAndWait();
+                            } else {
+                                await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+                            }
+
+                            attempts++;
                             classSelectionCompleted = false;
                             targetCard = null;
                             matchedClassBox = null;
@@ -3010,12 +3115,6 @@ attempts++;
 
                         if ((!selected && !parentSelected) || !dateBoxesVisible) {
                             classErrorRetryCount++;
-                            var missingDateRetryMsg =
-                                'DATE CARD RETRY: (RETRY ' +
-                                classErrorRetryCount +
-                                ' / ' +
-                                classErrorRetryLimit +
-                                ')';
                             classSelectionCompleted = false;
                             diagnosticLogs.push("WARNING: Class or Journey Date card not visible yet. Retry " + classErrorRetryCount + "/" + classErrorRetryLimit);
                             await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 31);
@@ -3056,8 +3155,7 @@ if (isFirefoxWEB4DateFlow) {
     var web4AvlRetryLimit = 15;
     var web4AvlRetryCount = 0;
     var web4AvlReady = false;
-    var web4ActionDone = false;
-
+   
    var targetTrainId = String(payload.targetTrainNo || '').trim();
     var wantedWeb4Class = String(payload.trainClass || '').trim().toUpperCase();
     var validClasses = ['SL', '3E', '3A', '2A', '1A', 'CC', 'EC', 'EA', '2S', 'FC'];
@@ -3330,13 +3428,26 @@ if (isFirefoxWEB4DateFlow) {
                     42
                 );
 
-                await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+                var web4BackoffMs = Math.min(
+                    6000,
+                    1200 * Math.pow(1.35, Math.min(web4PostBookRetry, 6))
+                ) + Math.floor(Math.random() * 900);
+                await new Promise(function(r) { setTimeout(r, Math.round(web4BackoffMs)); });
                 if (isWeb4PassengerReadyNow()) {
                     web4ReachedPassenger = true;
                     break;
                 }
 
                 var retryCard = getWeb4TrainContainer();
+                if (web4PostBookRetry >= 5 && retryCard && !findBestActionEl(retryCard, ['BOOK NOW', 'BOOK'])) {
+                    var refreshBtn = findBestActionEl(retryCard, ['REFRESH AVAILABILITY', 'CHECK AVAILABILITY']);
+                    if (refreshBtn) {
+                        triggerRealWeb4Click(refreshBtn);
+                        diagnosticLogs.push('WEB4: Book button missing during retry -> clicked Refresh Availability.');
+                        await new Promise(function(r) { setTimeout(r, 1200); });
+                        retryCard = getWeb4TrainContainer();
+                    }
+                }
                 var retryBookBtn = retryCard ? getWeb4ActionCandidates(retryCard).find(function(b) {
                     var bTxt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
                     var isBook = bTxt === 'BOOK NOW' || bTxt === 'BOOK' || bTxt.indexOf('BOOK NOW') === 0 || bTxt.indexOf('BOOK ') === 0;
@@ -3379,8 +3490,7 @@ if (isFirefoxWEB4DateFlow) {
             }
             
             journeyDateSelected = true;
-            bookNowClicked = true;
-            web4ActionDone = true;
+            bookNowClicked = true;          
             diagnosticLogs.push('WEB4: Train [' + targetTrainId + '] | Class [' + wantedWeb4Class + '] Book clicked -> ' + bLabel);
 
         } else {
@@ -3519,91 +3629,16 @@ var isBoxActuallyVisible = function(el) {
 
                                     if (dateBoxes.length === 0) return null;
 
-                                    if (dateRegex) {
-                                        var exactDayBox = dateBoxes.find(function(el) {
-                                            var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                                            return dateRegex.test(txt);
-                                        });
-                                        if (exactDayBox) return exactDayBox;
-                                    }
-
-                                    dateBoxes.sort(function(a, b) {
-                                        return a.querySelectorAll('*').length - b.querySelectorAll('*').length;
+                                    if (!dateRegex) return null;
+                                    var exactDayBox = dateBoxes.find(function(el) {
+                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                        return dateRegex.test(txt);
                                     });
-                                    return dateBoxes[0] || null;
+                                    return exactDayBox || null;
                                 };
 
                            
-var clickClassToReExpandDateCard = function(card) {
-    var freshCard = findFreshTrainCard() || card;
-    if (!freshCard || !freshCard.isConnected) return false;
-
-    var clsCode = String(payload.trainClass || '').trim().toUpperCase();
-    var clsLabels = {
-        'SL': 'SLEEPER',
-        '3E': 'AC 3 ECONOMY',
-        '3A': 'AC 3 TIER',
-        '2A': 'AC 2 TIER',
-        '1A': 'AC FIRST CLASS',
-        'CC': 'AC CHAIR CAR',
-        'EC': 'EXEC. CHAIR CAR',
-        '2S': 'SECOND SITTING'
-    };
-    var clsFull = clsLabels[clsCode] || clsCode;
-
-    var candidates = Array.from(
-        freshCard.querySelectorAll('a.ui-menuitem-link, strong, button, a, label, span, div')
-    );
-
-    var targetLink = null;
-
-    for (var i = 0; i < candidates.length; i++) {
-        var el = candidates[i];
-        if (!el || !el.isConnected) continue;
-
-        var rawTxt = (el.innerText || el.textContent || '')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .toUpperCase();
-
-        var matchesClass =
-            rawTxt.indexOf('(' + clsCode + ')') !== -1 ||
-            (rawTxt.indexOf(clsFull) !== -1 && new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(rawTxt)) ||
-            (el.tagName === 'STRONG' && new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(rawTxt));
-
-        if (!matchesClass) continue;
-
-        var anchor = el.tagName === 'A'
-            ? el
-            : el.closest('a.ui-menuitem-link, a, button, label, [role="button"], [role="radio"]');
-
-        targetLink = anchor || el;
-        break;
-    }
-
-    if (!targetLink || !targetLink.isConnected) return false;
-
-    try {
-        targetLink.scrollIntoView({ behavior: 'auto', block: 'center' });
-    } catch (_) {}
-
-    try {
-        var rect = targetLink.getBoundingClientRect();
-        var cx = rect.left + (rect.width > 0 ? rect.width / 2 : 10);
-        var cy = rect.top + (rect.height > 0 ? rect.height / 2 : 10);
-        targetLink.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-        targetLink.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-        targetLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-    } catch (_) {}
-
-    try {
-        targetLink.click();
-    } catch (_) {}
-
-    return true;
-};
-
-   // Date of Journey card select + error retry (max 15 retries)
+// Date of Journey card select + error retry (max 15 retries)
 var dateSelectRetryLimit = 15;
 for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
     detectAndCloseIRCTCError();
@@ -3617,10 +3652,8 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
         continue;
     }
 
-    // Har retry (dTry > 0) par pehle class re-select karein taaki date card fresh/active mile
     if (dTry > 0) {
         await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 35);
-        clickClassToReExpandDateCard(targetCard);
         await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         if (isLoaderActiveNow()) {
             await waitLoaderFinish();
@@ -3630,39 +3663,10 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
 
     var exactDateElement = findExactDateBoxInCard(targetCard);
 
-if (!exactDateElement) {
-        diagnosticLogs.push('Date card hidden/missing -> re-expanding class ' + targetClass + ' (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
-        await liveProgress('JOURNEY DATE RETRY', 'Booking in Progress...', 35);
-
-        var expandedOk = false;
-        for (var reTry = 0; reTry < 15; reTry++) {
-            detectAndCloseIRCTCError();
-            if (isLoaderActiveNow()) {
-                await waitLoaderFinish();
-            }
-
-            targetCard = findFreshTrainCard() || targetCard;
-            var reClicked = clickClassToReExpandDateCard(targetCard);
-            diagnosticLogs.push('Class re-expand click (' + targetClass + ') -> ' + (reClicked ? 'sent' : 'not found') + ' [try ' + (reTry + 1) + '/15]');
-
-            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
-            if (isLoaderActiveNow()) {
-                await waitLoaderFinish();
-            }
-
-            targetCard = findFreshTrainCard() || targetCard;
-            exactDateElement = findExactDateBoxInCard(targetCard);
-            if (exactDateElement) {
-                expandedOk = true;
-                break;
-            }
-        }
-
-        if (!expandedOk && !exactDateElement) {
-            diagnosticLogs.push("Journey date NOT found after class re-expand: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
-            await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
-            continue;
-        }
+    if (!exactDateElement) {
+        diagnosticLogs.push("Journey date NOT found: " + targetDay + " " + targetMonth + " (" + (dTry + 1) + "/" + dateSelectRetryLimit + ")");
+        await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
+        continue;
     }
 
     var clickableDateEl = exactDateElement.closest('div.avl-date, div.pre-avl, div.box-avl, td, button, a') || exactDateElement;
@@ -3700,17 +3704,36 @@ if (!exactDateElement) {
     var dateClickErr = detectAndCloseIRCTCError();
     if (dateClickErr) {
         var isHl = /high load/i.test(dateClickErr);
+        var dateAttemptNum = dTry + 1;
+        var dateBlock = Math.ceil(dateAttemptNum / 3);
+        var dateBlockTry = ((dateAttemptNum - 1) % 3) + 1;
+
         await liveProgress(
             isHl ? 'HIGH LOAD' : 'UNABLE TO PROCESS REQUEST',
-            'Booking in Progress...',
+            'Date retry ' + dateAttemptNum + '/' + dateSelectRetryLimit + ' (Block ' + dateBlock + '/5)...',
             36
         );
-        diagnosticLogs.push('Date card select error (' + dateClickErr + ') -> retrying (' + (dTry + 1) + '/' + dateSelectRetryLimit + ')');
+        diagnosticLogs.push(
+            'Date card select error (' + dateClickErr + ') [BLOCK ' + dateBlock + '/5, TRY ' + dateBlockTry + '/3] -> (' +
+            dateAttemptNum + '/' + dateSelectRetryLimit + ')'
+        );
         detectAndCloseIRCTCError();
 
-        // Error aate hi turant class re-select karke random 300-800ms wait karein
-        targetCard = findFreshTrainCard() || targetCard;
-        clickClassToReExpandDateCard(targetCard);
+        if (dateAttemptNum >= dateSelectRetryLimit) {
+            diagnosticLogs.push('STOP: Date card selection retries reached ' + dateSelectRetryLimit + '.');
+            break;
+        }
+
+        // Har 3 retry ke baad Modify Search -> outer loop se fresh Class + Date select hoga
+        if (dateAttemptNum % 3 === 0) {
+            await clickModifySearchAndWait();
+            journeyDateSelected = false;
+            classSelectionCompleted = false;
+            targetCard = null;
+            matchedClassBox = null;
+            break;
+        }
+
         await new Promise(function(r) { setTimeout(r, getRandomRetryWaitMs()); });
         continue;
     }
@@ -3776,7 +3799,7 @@ if (!exactDateElement) {
 
                         if (!journeyDateSelected) {
                             journeyDateMissingRetries++;
-                            diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/20');
+                            diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/15');
                             classSelectionCompleted = false;
                             targetCard = null;
                             matchedClassBox = null;
@@ -3841,38 +3864,33 @@ continue;
                         checkPassengerPage();
 
                     async function reselectClassAndDateForRetry(card) {
-                        if (!card) return false;
-                        var retryClass = String(payload.trainClass || '').trim().toUpperCase();
-                        var retryClassName = classNames[retryClass] || retryClass;
-                        var retryClassEl = Array.from(card.querySelectorAll('button,a,label,span,div')).find(function(el) {
-                            var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                            return t.indexOf('(' + retryClass + ')') !== -1 && t.indexOf(retryClassName) !== -1;
-                        });
-                        if (retryClassEl) {
-                            retryClassEl.click();
-                            await new Promise(function(r) { setTimeout(r, 400); });
-                            detectAndCloseIRCTCError();
-                        }
+    if (!card || !targetDay || !targetMonth) return false;
 
-                        var refreshedCard = findFreshTrainCard() || card;
-                        var retryDateEl = Array.from(refreshedCard.querySelectorAll('div,td,span,button,a'))
-                            .sort(function(a, b) { return a.querySelectorAll('*').length - b.querySelectorAll('*').length; })
-                            .find(function(el) {
-                                var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                return (
-                                    t.indexOf((targetDay + ' ' + targetMonth).toUpperCase()) !== -1 &&
-                                    (t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1) &&
-                                    t.length < 80
-                                );
-                            });
-                        if (retryDateEl) {
-                            retryDateEl.click();
-                            await new Promise(function(r) { setTimeout(r, 400); });
-                            detectAndCloseIRCTCError();
-                            return true;
-                        }
-                        return false;
-                    }
+    var refreshedCard = findFreshTrainCard() || card;
+    var dayNumResel = parseInt(targetDay, 10);
+    var reselRegex = (!isNaN(dayNumResel) && targetMonth)
+        ? new RegExp('(^|[^0-9])0?' + dayNumResel + '\\s*' + targetMonth + '(\\b|$)', 'i')
+        : null;
+    if (!reselRegex) return false;
+
+    var retryDateEl = Array.from(refreshedCard.querySelectorAll('div,td,span,button,a'))
+        .sort(function(a, b) { return a.querySelectorAll('*').length - b.querySelectorAll('*').length; })
+        .find(function(el) {
+            var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+            return (
+                reselRegex.test(t) &&
+                (t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1) &&
+                t.length < 80
+            );
+        });
+    if (retryDateEl) {
+        retryDateEl.click();
+        await new Promise(function(r) { setTimeout(r, 400); });
+        var errAfterRetryDate = detectAndCloseIRCTCError();
+        return !errAfterRetryDate;
+    }
+    return false;
+}
 
                     var lastBookHadError = false;
 
@@ -3949,7 +3967,12 @@ continue;
                                 if (!t || t.length > 100) return false;
                                 var hasAvl = t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1;
                                 if (!hasAvl) return false;
-                                return wantedTxt ? t.indexOf(wantedTxt) !== -1 : true;
+                                if (!wantedTxt) return false;
+                                var dayNumRetry = parseInt(targetDay, 10);
+                                var retryDateRegex = (!isNaN(dayNumRetry) && targetMonth)
+                                    ? new RegExp('(^|[^0-9])0?' + dayNumRetry + '\\s*' + targetMonth + '(\\b|$)', 'i')
+                                    : null;
+                                return retryDateRegex ? retryDateRegex.test(t) : (t.indexOf(wantedTxt) !== -1);
                             }) || null;
                         };
 
@@ -3975,130 +3998,12 @@ continue;
                             return Boolean(freshAfter && isDateCardVisibleNow(freshAfter));
                         };
 
-                        function clickWebClassTabToExpand(card) {
-                            if (!card || !card.isConnected) return false;
-                            var clsCode = String(payload.trainClass || '').trim().toUpperCase();
-                            var clsLabels = {
-                                'SL': 'SLEEPER',
-                                '3E': 'AC 3 ECONOMY',
-                                '3A': 'AC 3 TIER',
-                                '2A': 'AC 2 TIER',
-                                '1A': 'AC FIRST CLASS'
-                            };
-                            var clsFull = clsLabels[clsCode] || clsCode;
-
-                            var candidates = Array.from(card.querySelectorAll('button, a, label, span, div, td'));
-                            var matched = null;
-
-                            for (var i = 0; i < candidates.length; i++) {
-                                var el = candidates[i];
-                                if (!el || !el.isConnected || el.offsetParent === null) continue;
-                                var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                if (!txt || txt.length > 80) continue;
-
-                                var isExactMatch =
-                                    (txt.indexOf('(' + clsCode + ')') !== -1 && txt.indexOf(clsFull) !== -1) ||
-                                    new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(txt);
-
-                                if (!isExactMatch) continue;
-
-                                var hasSmallerMatch = candidates.some(function(other) {
-                                    if (other === el || !el.contains(other) || other.offsetParent === null) return false;
-                                    var oTxt = (other.innerText || other.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                    return (
-                                        ((oTxt.indexOf('(' + clsCode + ')') !== -1 && oTxt.indexOf(clsFull) !== -1) ||
-                                        new RegExp('(^|[^A-Z0-9])' + clsCode + '([^A-Z0-9]|$)').test(oTxt)) &&
-                                        oTxt.length <= 80
-                                    );
-                                });
-                                if (hasSmallerMatch) continue;
-
-                                matched = el.closest('button, a, label, [role="button"], [role="radio"], td, div') || el;
-                                break;
-                            }
-
-                            if (!matched) return false;
-
-                            try { matched.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
-                            try {
-                                var rect = matched.getBoundingClientRect();
-                                var cx = rect.left + rect.width / 2;
-                                var cy = rect.top + rect.height / 2;
-                                matched.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-                                matched.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-                                matched.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-                            } catch (_) {
-                                try { matched.click(); } catch (__) {}
-                            }
-                            return true;
-                        }
-
-                        if (isPleaseWaitLoaderVisible()) {
+               if (isPleaseWaitLoaderVisible()) {
                             await waitUntilLoaderGone(60000);
                         }
 
-                        var clsCode = String(payload.trainClass || '').trim().toUpperCase();
-                        var dateCardStableAfterSelect = false;
-
-                        for (var reExp = 0; reExp < 15; reExp++) {
-                            detectAndCloseIRCTCError();
-                            if (isPleaseWaitLoaderVisible()) {
-                                await waitUntilLoaderGone(60000);
-                            }
-
-                            targetCard = findFreshTrainCard() || targetCard;
-                            if (!targetCard) {
-                                await new Promise(function(r) { setTimeout(r, 250); });
-                                continue;
-                            }
-
-                            if (isDateCardVisibleNow(targetCard)) {
-                                var okNow = await selectDateBoxForRetry(targetCard);
-                                if (okNow) {
-                                    dateCardStableAfterSelect = true;
-                                    break;
-                                }
-                                diagnosticLogs.push(
-                                    'Date card click ke baad hide ho gaya -> class ' + clsCode +
-                                    ' re-expand kar rahe hain [' + (reExp + 1) + '/20]'
-                                );
-                            }
-
-                            var clickedTab = clickWebClassTabToExpand(targetCard);
-                            diagnosticLogs.push(
-                                'Date card not visible -> class ' + clsCode +
-                                ' click (' + (clickedTab ? 'sent' : 'not found') + ') [' + (reExp + 1) + '/20]'
-                            );
-
-                            await new Promise(function(r) { setTimeout(r, 150); });
-                            if (isPleaseWaitLoaderVisible()) {
-                                await waitUntilLoaderGone(60000);
-                            } else {
-                                for (var expWait = 0; expWait < 8; expWait++) {
-                                    if (isPleaseWaitLoaderVisible()) {
-                                        await waitUntilLoaderGone(60000);
-                                        break;
-                                    }
-                                    targetCard = findFreshTrainCard() || targetCard;
-                                    if (targetCard && isDateCardVisibleNow(targetCard)) break;
-                                    await new Promise(function(r) { setTimeout(r, 150); });
-                                }
-                            }
-
-                            targetCard = findFreshTrainCard() || targetCard;
-                            if (targetCard && isDateCardVisibleNow(targetCard)) {
-                                var okAfterExpand = await selectDateBoxForRetry(targetCard);
-                                if (okAfterExpand) {
-                                    dateCardStableAfterSelect = true;
-                                    break;
-                                }
-                                diagnosticLogs.push(
-                                    'Expand ke baad date card select karte hi phir hide ho gaya [' + (reExp + 1) + '/20]'
-                                );
-                            }
-                        }
-
-                        if (!dateCardStableAfterSelect && targetCard) {
+                        targetCard = findFreshTrainCard() || targetCard;
+                        if (targetCard && isDateCardVisibleNow(targetCard)) {
                             await selectDateBoxForRetry(targetCard);
                         }
 
@@ -5171,6 +5076,13 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
         }
         await new Promise(function(r) { setTimeout(r, 500); });
 
+        var ngetErr1 = detectIRCTCLogoutOrErrorPage();
+        if (ngetErr1) {
+            diagnosticLogs.push('STOP (First Continue): ' + ngetErr1);
+            await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+            return { success: false, error: ngetErr1, logs: diagnosticLogs };
+        }
+
         var firstContinuePageText = String(document.body && document.body.innerText || '');
         var insufficientBerthPopup =
             /insufficient number of required berth/i.test(firstContinuePageText) &&
@@ -5232,9 +5144,32 @@ closeAnyIRCTCErrors();
     }
 }
 
+var loginModalAfterFirstContinue = document.querySelector('input[formcontrolname="userid"]');
+var isLoginModalAfterFirstContinue = Boolean(
+    loginModalAfterFirstContinue &&
+    loginModalAfterFirstContinue.isConnected &&
+    loginModalAfterFirstContinue.offsetParent !== null
+);
+var afterFirstText = String(
+    (document.body && (document.body.innerText || document.body.textContent)) || ''
+).toLowerCase();
+
+if (
+    (isLoginModalAfterFirstContinue && !isFirefoxWEB4PaymentCalculateFare) ||
+    /session expired|please login to continue|logged out/i.test(afterFirstText)
+) {
+    diagnosticLogs.push('SESSION LOGGED OUT after passenger details / first Continue.');
+    return {
+        success: false,
+        error: 'Session logged out after passenger details.',
+        logs: diagnosticLogs
+    };
+}
+
 // SECOND CONTINUE
 diagnosticLogs.push("First Continue processing complete. Searching next Continue...");
 await liveProgress('REVIEW JOURNEY', 'REVIEWING JOURNEY DETAILS...', 65);
+
 // =========================================================
 // REVIEW JOURNEY NO-SEAT / NOT AVAILABLE / REGRET STOP GUARD
 // =========================================================
@@ -5272,12 +5207,19 @@ for (;;) {
     }
     await new Promise(function(r) { setTimeout(r, 80); });
 
+    var ngetErr2 = detectIRCTCLogoutOrErrorPage();
+    if (ngetErr2) {
+        diagnosticLogs.push('STOP (Second Continue Search): ' + ngetErr2);
+        await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+        return { success: false, error: ngetErr2, logs: diagnosticLogs };
+    }
+
     var txt2 = (document.body.innerText || '').toLowerCase();
 
     if (/\bno\s+seats?\s+available\b|\bnot\s+available\b|\bregret\b|\bno\s+seat\b/i.test(txt2)) {
     diagnosticLogs.push('STOP: Review search ke dauran No seat / Not Available / Regret detect hua.');
-    await liveProgress('NO SEAT AVAILABLE', 'No seat alailable', 0);
-    return { success: false, cancelled: true, noSeatAvailable: true, error: 'No seat alailable', logs: diagnosticLogs };
+    await liveProgress('NO SEAT AVAILABLE', 'No seat available', 0);
+    return { success: false, cancelled: true, noSeatAvailable: true, error: 'No seat available', logs: diagnosticLogs };
 }
 
     var popup2 = /high load|unable to process|please retry/i.test(txt2);
@@ -5340,6 +5282,12 @@ for (;;) {
         return { success: false, error: 'Second Continue processing timeout.', logs: diagnosticLogs };
     }
     await new Promise(function(r) { setTimeout(r, 150); });
+    var ngetErr3 = detectIRCTCLogoutOrErrorPage();
+    if (ngetErr3) {
+        diagnosticLogs.push('STOP (Second Continue Wait): ' + ngetErr3);
+        await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+        return { success: false, error: ngetErr3, logs: diagnosticLogs };
+    }
     var liveReviewText = String(
     (document.body && (document.body.innerText || document.body.textContent)) || ''
 ).replace(/\s+/g, ' ');
@@ -5351,12 +5299,12 @@ if (
     /\bno\s+seat\b/i.test(liveReviewText)
 ) {
     diagnosticLogs.push('STOP: Review page par No seat / Not Available / Regret detect hua.');
-    await liveProgress('NO SEAT AVAILABLE', 'No seat alailable', 0);
+    await liveProgress('NO SEAT AVAILABLE', 'No seat available', 0);
     return {
         success: false,
         cancelled: true,
         noSeatAvailable: true,
-        error: 'No seat alailable',
+        error: 'No seat available',
         logs: diagnosticLogs
     };
 }
@@ -5380,7 +5328,7 @@ if (
         );
 
         if (secondRetry > secondRetryLimit) {
-            return { success: false, error: 'Second Continue failed after 20 retries.', logs: diagnosticLogs };
+            return { success: false, error: 'Second Continue failed after 15 retries.', logs: diagnosticLogs };
         }
 
         closeAnyIRCTCErrors();
@@ -5459,6 +5407,12 @@ closeAnyIRCTCErrors();
                     });
                     if (multiplePaymentService) break;
                     await new Promise(function(resolve) { setTimeout(resolve, 90); });
+                    var ngetPayErr1 = detectIRCTCLogoutOrErrorPage();
+                if (ngetPayErr1) {
+                    diagnosticLogs.push('STOP (Payment Multi): ' + ngetPayErr1);
+                    await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+                    return { success: false, error: ngetPayErr1, logs: diagnosticLogs };
+                }
                 }
                 if (!multiplePaymentService) {
                     return { success: false, error: 'Multiple Payment Service option 180 seconds mein nahi mila.', logs: diagnosticLogs };
@@ -5628,6 +5582,12 @@ closeAnyIRCTCErrors();
                 }
 
                 await new Promise(function(resolve) { setTimeout(resolve, 80); });
+                var ngetPayErr2 = detectIRCTCLogoutOrErrorPage();
+                if (ngetPayErr2) {
+                    diagnosticLogs.push('STOP (Payment Provider): ' + ngetPayErr2);
+                    await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+                    return { success: false, error: ngetPayErr2, logs: diagnosticLogs };
+                }
             }
 
             if (!providerElement) {
@@ -5752,6 +5712,12 @@ payAndBookBtn = isFirefoxWEB4Payment
                 var payWaitDeadline = Date.now() + 180000;
                 while (Date.now() < payWaitDeadline) {
                     await new Promise(function(resolve) { setTimeout(resolve, 100); });
+                    var payLogoutErr = detectIRCTCLogoutOrErrorPage();
+                    if (payLogoutErr) {
+                        diagnosticLogs.push('STOP (Pay & Book): ' + payLogoutErr);
+                        await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+                        return { success: false, error: payLogoutErr, logs: diagnosticLogs };
+                    }
                     var payText = (document.body.innerText || '').toLowerCase();
                     if (payText.includes('high load') || payText.includes('unable to process') || payText.includes('please retry')) {
                         payBookRetryAlreadyCounted = true;
@@ -6056,6 +6022,18 @@ payAndBookBtn = isFirefoxWEB4Payment
                     };
                 }, activeExpectedPayment);
 
+                const isLoggedOutPage =
+                    /\/nget\/train-search|\/eticket\/train-search|login/i.test(String(state.url || '')) ||
+                    /session expired|please login|login to continue/i.test(String(state.text || ''));
+                if (isLoggedOutPage) {
+                    this.sendBookingStatus(
+                        'Passenger/payment ke dauran IRCTC session logout ho gaya.',
+                        'SESSION LOGGED OUT',
+                        0
+                    );
+                    throw new Error('IRCTC session logged out before QR page.');
+                }
+
                 const hasIrctcError = /high load|unable to process|please retry/i.test(state.text);
                 if (state.ready !== 'loading' && !hasIrctcError && state.actualQrReady && (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)) {
                     paymentPageState = state;
@@ -6087,7 +6065,6 @@ payAndBookBtn = isFirefoxWEB4Payment
         };
     }
 
-    this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
     console.log('\n================ AUTOMATION LOGS ===============');
     if (result && result.logs) {
         result.logs.forEach(log => console.log('  -> ' + log));
@@ -6095,8 +6072,17 @@ payAndBookBtn = isFirefoxWEB4Payment
     console.log('================================================\n');
 
     if (!result || !result.success) {
-    throw new Error(result?.error || 'Unknown error');
-}
+        const errMsg = result?.error || 'Unknown error';
+        const isLoggedOutErr = /logged out|session expired|login/i.test(errMsg);
+        this.sendBookingStatus(
+            errMsg,
+            isLoggedOutErr ? 'SESSION LOGGED OUT' : 'PAYMENT / BOOKING FAILED',
+            0
+        );
+        throw new Error(errMsg);
+    }
+
+    this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
 
     return {
         status: 200,
