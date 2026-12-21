@@ -1083,14 +1083,14 @@ async autoLogin(username, password) {
 
     const cleanUsername = String(username || '').trim();
     await this.typeHumanLike(this.page, usernameSelector, cleanUsername, {
-        minDelay: 80,
-        maxDelay: 190,
+        minDelay: 50,
+        maxDelay: 90,
         pauseChance: 0.12,
-        pauseMin: 200,
-        pauseMax: 420
+        pauseMin: 80,
+        pauseMax: 160
     });
 
-    await this.delay(450);
+    await this.delay(120);
     console.log(`[AUTO LOGIN ${this.browserType}] Username filled letter-by-letter.`);
 
     // PASSWORD - LETTER BY LETTER HUMAN-LIKE TYPING
@@ -1107,14 +1107,14 @@ async autoLogin(username, password) {
 
     const rawPassword = String(password || '');
     await this.typeHumanLike(this.page, passwordSelector, rawPassword, {
-        minDelay: 85,
-        maxDelay: 210,
+        minDelay: 50,
+        maxDelay: 90,
         pauseChance: 0.14,
-        pauseMin: 240,
-        pauseMax: 480
+        pauseMin: 80,
+        pauseMax: 160
     });
 
-    await this.delay(550);
+    await this.delay(150);
     console.log(`[AUTO LOGIN ${this.browserType}] Password filled letter-by-letter.`);
 
     // CAPTCHA / SIGN IN MANUAL
@@ -1148,7 +1148,7 @@ async autoLogin(username, password) {
                 inline: 'center'
             });
         });
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, 200));
         const isDisabled = await button.evaluate(
             el => el.disabled ||
                 el.getAttribute('aria-disabled') === 'true'
@@ -1238,17 +1238,29 @@ async autoLogin(username, password) {
                 15
             );
        } catch (loginWaitError) {
-            if (isFirefoxWEB4) {
-                const web4LoginErr = await this.page.evaluate(() => {
-                    const nodes = Array.from(document.querySelectorAll('.ui-toast-detail, [role="alert"], .toast-message'));
-                    const hit = nodes.find(n => /high load|unable to process|please retry|invalid/i.test(n.innerText || n.textContent || ''));
-                    return hit ? (hit.innerText || hit.textContent || '').trim() : '';
-                }).catch(() => '');
-                if (web4LoginErr) {
-                    this.sendBookingStatus(web4LoginErr, 'LOGIN ERROR', 10);
-                    throw new Error(`Login Failed: ${web4LoginErr}`);
-                }
+            const loginErrText = await this.page.evaluate(() => {
+                const nodes = Array.from(document.querySelectorAll(
+                    '.ui-toast-detail, .ui-toast-summary, .p-toast-detail, .p-toast-summary, [role="alert"], .toast-message, .loginError, form .text-danger, form div, form span'
+                ));
+                const hit = nodes.find(n => {
+                    const txt = String(n.innerText || n.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (!txt || txt.length > 220) return false;
+                    return /high load|unable to process|please retry|invalid captcha|invalid user/i.test(txt);
+                });
+                return hit ? String(hit.innerText || hit.textContent || '').replace(/\s+/g, ' ').trim() : '';
+            }).catch(() => '');
+
+            if (loginErrText) {
+                const stepName = /high load/i.test(loginErrText)
+                    ? 'HIGH LOAD'
+                    : /unable to process|please retry/i.test(loginErrText)
+                        ? 'UNABLE TO PROCESS REQUEST'
+                        : 'LOGIN ERROR';
+                this.sendBookingStatus(loginErrText, stepName, 0);
+                throw new Error(`Login Failed: ${loginErrText}`);
             }
+
+            this.sendBookingStatus('IRCTC login timeout / failed.', 'LOGIN ERROR', 0);
             throw new Error('Login Failed');
         }
     } catch (signInError) {
@@ -5667,35 +5679,54 @@ var retryProvider = isFirefoxWEB4Payment
             for (;;) {
                 if (payBookRetry > 0) {
                     var paymentReselected = await reselectRequestedPayment();
+                    diagnosticLogs.push(
+                        'Pay & Book retry #' + payBookRetry +
+                        ' | Provider=' + activeProviderName +
+                        ' | Reselected=' + paymentReselected
+                    );
                     if (!paymentReselected) {
-                        return { success: false, error: 'Retry mein selected payment provider dobara select nahi hua.', logs: diagnosticLogs };
+                        await liveProgress(
+                            'PAYMENT ERROR',
+                            activeProviderName + ' dobara select nahi ho paya (retry ' + payBookRetry + '/' + payBookRetryLimit + ')',
+                            0
+                        );
+                        return {
+                            success: false,
+                            error: 'Retry mein ' + activeProviderName + ' dobara select nahi hua.',
+                            logs: diagnosticLogs
+                        };
                     }
                 }
 
                 var payBookDeadline = Date.now() + 180000;
                 payAndBookBtn = null;
                 while (Date.now() < payBookDeadline) {
-    
-payAndBookBtn = isFirefoxWEB4Payment
-    ? document.querySelector('button.bs-pay-btn')
-    : Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(button) {
-        if (!button || !button.isConnected || button.offsetParent === null ||
-            button.disabled === true ||
-            String(button.getAttribute('aria-disabled') || '').toLowerCase() === 'true') {
-            return false;
-        }
+                    var waitLogoutErr = detectIRCTCLogoutOrErrorPage();
+                    if (waitLogoutErr) {
+                        diagnosticLogs.push('STOP (Pay & Book Wait): ' + waitLogoutErr);
+                        await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
+                        return { success: false, error: waitLogoutErr, logs: diagnosticLogs };
+                    }
 
-        var text = String(button.innerText || button.textContent || '')
-            .replace(/\s+/g, ' ').trim().toLowerCase();
-
-        return text.includes('pay & book') || text.includes('make payment');
-    });
+                    payAndBookBtn = isFirefoxWEB4Payment
+                        ? document.querySelector('button.bs-pay-btn')
+                        : Array.from(document.querySelectorAll('button, a, [role="button"]')).find(function(button) {
+                            if (!button || !button.isConnected || button.offsetParent === null ||
+                                button.disabled === true ||
+                                String(button.getAttribute('aria-disabled') || '').toLowerCase() === 'true') {
+                                return false;
+                            }
+                            var text = String(button.innerText || button.textContent || '')
+                                .replace(/\s+/g, ' ').trim().toLowerCase();
+                            return text.includes('pay & book') || text.includes('make payment');
+                        });
 
                     if (payAndBookBtn) break;
                     await new Promise(function(resolve) { setTimeout(resolve, 100); });
                 }
 
                 if (!payAndBookBtn) {
+                    await liveProgress('PAYMENT ERROR', 'Pay & Book button nahi mila.', 0);
                     return { success: false, error: 'Pay & Book button nahi mila.', logs: diagnosticLogs };
                 }
 
@@ -5705,31 +5736,79 @@ payAndBookBtn = isFirefoxWEB4Payment
                     try { payAndBookBtn.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
                     payAndBookBtn.click();
                 }
-                diagnosticLogs.push("Pay & Book click sent. Checking payment page...");
+                diagnosticLogs.push('Pay & Book click sent (' + activeProviderName + ', attempt ' + (payBookRetry + 1) + ').');
+
+                var payErrorLatch = '';
+                var payErrorObserver = new MutationObserver(function() {
+                    var nodes = Array.from(document.querySelectorAll(
+                        '.ui-toast-detail, .ui-toast-summary, .p-toast-detail, .p-toast-summary, .toast-message, [role="alert"], .ui-toast, .p-toast'
+                    ));
+                    for (var pei = 0; pei < nodes.length; pei++) {
+                        var pt = String(nodes[pei].innerText || nodes[pei].textContent || '')
+                            .replace(/\s+/g, ' ').trim();
+                        if (/unable to process|high load|please retry/i.test(pt)) {
+                            payErrorLatch = pt;
+                            break;
+                        }
+                    }
+                });
+                try {
+                    payErrorObserver.observe(document.documentElement || document.body, {
+                        childList: true,
+                        subtree: true,
+                        characterData: true
+                    });
+                } catch (_) {}
 
                 var payBookRetryAlreadyCounted = false;
                 var payBookSuccess = false;
                 var payWaitDeadline = Date.now() + 180000;
                 while (Date.now() < payWaitDeadline) {
-                    await new Promise(function(resolve) { setTimeout(resolve, 100); });
+                    await new Promise(function(resolve) { setTimeout(resolve, 150); });
+
                     var payLogoutErr = detectIRCTCLogoutOrErrorPage();
                     if (payLogoutErr) {
+                        try { payErrorObserver.disconnect(); } catch (_) {}
                         diagnosticLogs.push('STOP (Pay & Book): ' + payLogoutErr);
                         await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
                         return { success: false, error: payLogoutErr, logs: diagnosticLogs };
                     }
-                    var payText = (document.body.innerText || '').toLowerCase();
-                    if (payText.includes('high load') || payText.includes('unable to process') || payText.includes('please retry')) {
+
+                    var toastErr = detectAndCloseIRCTCError() || getWEB4ToastError();
+                    var payText = String((document.body && (document.body.innerText || document.body.textContent)) || '').toLowerCase();
+                    var hasPayErr =
+                        Boolean(payErrorLatch) ||
+                        Boolean(toastErr) ||
+                        payText.includes('high load') ||
+                        payText.includes('unable to process') ||
+                        payText.includes('please retry');
+
+                    if (hasPayErr) {
                         payBookRetryAlreadyCounted = true;
                         payBookRetry++;
-                        var detectedError = getIRCTCErrorStatus(document.body.innerText || '');
-                        await liveProgress(detectedError.step, detectedError.message, 20);
-                        var payClose = document.querySelector('a.ui-toast-close-icon.pi.pi-times');
-                        if (payClose) {
-                            try { payClose.click(); } catch (_) {}
-                        }
+                        var rawErrSource = String(payErrorLatch || toastErr || payText || 'Unable to Process Request').trim();
+                        payErrorLatch = '';
+                        var detectedError = getIRCTCErrorStatus(rawErrSource);
+                        var safeStep = String(detectedError.step || 'UNABLE TO PROCESS REQUEST');
+                        var safeMsg =
+                            (safeStep === 'HIGH LOAD' ? 'High Load' : 'Unable to Process Request') +
+                            ' (' + activeProviderName + ' retry ' + payBookRetry + '/' + payBookRetryLimit + ')';
+
+                        closeAnyIRCTCErrors();
+                        await liveProgress(safeStep, safeMsg, 20);
+
                         if (payBookRetry >= payBookRetryLimit) {
-                            return { success: false, error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.', logs: diagnosticLogs };
+                            try { payErrorObserver.disconnect(); } catch (_) {}
+                            await liveProgress(
+                                safeStep,
+                                'Pay & Book failed after ' + payBookRetryLimit + ' retries.',
+                                0
+                            );
+                            return {
+                                success: false,
+                                error: 'Pay & Book failed: ' + safeMsg,
+                                logs: diagnosticLogs
+                            };
                         }
                         await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
                         break;
@@ -5766,6 +5845,8 @@ payAndBookBtn = isFirefoxWEB4Payment
                     }
                 }
 
+                try { payErrorObserver.disconnect(); } catch (_) {}
+
                 if (payBookSuccess) {
                     return {
                         success: true,
@@ -5777,13 +5858,18 @@ payAndBookBtn = isFirefoxWEB4Payment
                 }
 
                 if (payBookRetryAlreadyCounted) {
-    if (payBookRetry >= payBookRetryLimit) {
-        return { success: false, error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.', logs: diagnosticLogs };
-    }
-    await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
-    continue;
-}
+                    if (payBookRetry >= payBookRetryLimit) {
+                        return {
+                            success: false,
+                            error: 'Pay & Book failed after ' + payBookRetryLimit + ' retries.',
+                            logs: diagnosticLogs
+                        };
+                    }
+                    await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
+                    continue;
+                }
 
+                await liveProgress('PAYMENT ERROR', 'Pay & Book ke baad QR ya error detect nahi hua.', 0);
                 return {
                     success: false,
                     error: 'Pay & Book ke baad QR ya recognized error detect nahi hua.',
@@ -6072,15 +6158,15 @@ payAndBookBtn = isFirefoxWEB4Payment
     console.log('================================================\n');
 
     if (!result || !result.success) {
-        const errMsg = result?.error || 'Unknown error';
-        const isLoggedOutErr = /logged out|session expired|login/i.test(errMsg);
-        this.sendBookingStatus(
-            errMsg,
-            isLoggedOutErr ? 'SESSION LOGGED OUT' : 'PAYMENT / BOOKING FAILED',
-            0
-        );
-        throw new Error(errMsg);
-    }
+    const errMsg = String(result?.error || 'Pay & Book failed: Unable to Process Request.').trim();
+    const isLoggedOutErr = /logged out|session expired|login/i.test(errMsg);
+    this.sendBookingStatus(
+        errMsg,
+        isLoggedOutErr ? 'SESSION LOGGED OUT' : 'UNABLE TO PROCESS REQUEST',
+        0
+    );
+    throw new Error(errMsg);
+}
 
     this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
 
