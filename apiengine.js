@@ -2482,7 +2482,7 @@ result = await this.page.evaluate(script);
             diagnosticLogs.push("Clicking 'Search Trains' button...");
             var searchBtn = null;
             var attempts = 0;
-            while (attempts < 15) {
+            while (attempts < 20) {
                 searchBtn = Array.from(document.querySelectorAll('button')).find(function(b) {
                     var t = (b.innerText || b.textContent || '').trim();
                     return t === 'Search Trains' || t.indexOf('Search') !== -1;
@@ -2631,9 +2631,9 @@ result = await this.page.evaluate(script);
             }
 
             var classErrorRetryCount = 0;
-            var classErrorRetryLimit = 15;
+            var classErrorRetryLimit = 20;
 
-            while (classErrorRetryCount < classErrorRetryLimit && journeyDateMissingRetries < 15 && !bookNowClicked) {
+            while (classErrorRetryCount < classErrorRetryLimit && journeyDateMissingRetries < 20 && !bookNowClicked) {
                 var trainCards = Array.from(
                     document.querySelectorAll('div.train-heading, div.train-avl-col, .form-group, p-accordionTab')
                 );
@@ -3169,7 +3169,7 @@ attempts++;
                     try {
 var isFirefoxWEB4DateFlow = String(payload.browserType || '').trim().toUpperCase() === 'WEB4';
 if (isFirefoxWEB4DateFlow) {
-    var web4AvlRetryLimit = 15;
+    var web4AvlRetryLimit = 20;
     var web4AvlRetryCount = 0;
     var web4AvlReady = false;
    
@@ -3259,7 +3259,7 @@ if (isFirefoxWEB4DateFlow) {
         }
     }
 
-    // 1. Pehle Check Availability / Refresh Availability par 15 retries
+    // 1. Pehle Check Availability / Refresh Availability par 20 retries
     while (web4AvlRetryCount < web4AvlRetryLimit && !web4AvlReady) {
         var preAvlErr = detectAndCloseIRCTCError() || getWEB4ToastError();
         if (preAvlErr) {
@@ -3399,7 +3399,7 @@ if (isFirefoxWEB4DateFlow) {
        if (exactBookBtn) {
             var bLabel = (exactBookBtn.innerText || exactBookBtn.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
             triggerRealWeb4Click(exactBookBtn);
-            var web4PostBookRetryLimit = 15;
+            var web4PostBookRetryLimit = 20;
             var web4PostBookRetry = 0;
             var web4ReachedPassenger = false;
 
@@ -3711,8 +3711,8 @@ var isBoxActuallyVisible = function(el) {
                                 };
 
                            
-// Date of Journey card select + error retry (max 15 retries)
-var dateSelectRetryLimit = 15;
+// Date of Journey card select + error retry (max 20 retries)
+var dateSelectRetryLimit = 20;
 for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
     detectAndCloseIRCTCError();
     if (isLoaderActiveNow()) {
@@ -3872,13 +3872,13 @@ for (var dTry = 0; dTry < dateSelectRetryLimit; dTry++) {
 
                         if (!journeyDateSelected) {
                             journeyDateMissingRetries++;
-                            diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/15');
+                            diagnosticLogs.push('Journey date card visible nahi hua. Fresh train/class retry: ' + journeyDateMissingRetries + '/20');
                             classSelectionCompleted = false;
                             targetCard = null;
                             matchedClassBox = null;
                             attempts++;
-                            if (journeyDateMissingRetries >= 15) {
-    diagnosticLogs.push('STOP: Journey date missing hone par 15 retries complete.');
+                            if (journeyDateMissingRetries >= 20) {
+    diagnosticLogs.push('STOP: Journey date missing hone par 20 retries complete.');
     break;
 }
 await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
@@ -3909,9 +3909,9 @@ continue;
                             quotaValue === 'TATKAL' ||
                             quotaValue === 'PREMIUM TATKAL';
 
-                        var bookRetryLimit = isTatkal ? 15 : 15;
+                        var bookRetryLimit = isTatkal ? 20 : 20;
                         var bookNowErrorRetryCount = 0;
-                        var bookNowErrorRetryLimit = 15;
+                        var bookNowErrorRetryLimit = 20;
 
                         var passengerPageReached = false;
                         var passengerPageObserver = null;
@@ -4866,14 +4866,9 @@ continue;
                 if (targetUpiLabel) {
                     var radioInput = targetUpiLabel.querySelector('input') || targetUpiLabel.closest('p-radiobutton, .p-radiobutton')?.querySelector('input') || targetUpiLabel;
                     if (radioInput) {
-                        radioInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        await new Promise(function(r) { setTimeout(r, 100); });
-                        ['mousedown', 'mouseup', 'click'].forEach(function(eventType) {
-                            radioInput.dispatchEvent(new MouseEvent(eventType, { view: window, bubbles: true, cancelable: true, buttons: 1 }));
-                        });
+                        radioInput.scrollIntoView({ behavior: 'auto', block: 'center' });
+                        await new Promise(function(r) { setTimeout(r, 200); });
                         radioInput.click();
-                        radioInput.dispatchEvent(new Event('change', { bubbles: true }));
-                        radioInput.dispatchEvent(new Event('input', { bubbles: true }));
                         upiSelected = true;
                         diagnosticLogs.push("Successfully selected the lower BHIM/UPI payment option.");
                     }
@@ -4927,14 +4922,20 @@ function isButtonClickable(btn) {
     return true;
 }
 function findContinueButton(exactWeb4Second) {
- return Array.from(document.querySelectorAll('button')).find(function(b) {
-     if (!isButtonClickable(b)) return false;
-     var t = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-     if (exactWeb4Second) {
-         return t === 'continue to payment' || t === 'continue';
-     }
-     return t.indexOf('continue') !== -1;
- }) || null;
+    return Array.from(document.querySelectorAll('button')).find(function(b) {
+        if (!isButtonClickable(b)) return false;
+
+        var t = (b.innerText || b.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+
+        if (exactWeb4Second) {
+            return t === 'continue to payment' || t === 'continue';
+        }
+
+        return t === 'continue' || t === 'continue to payment';
+    }) || null;
 }
 
 function isWeb4ElVisibleAndEnabled(el) {
@@ -4978,7 +4979,7 @@ if (isFirefoxWEB4PaymentCalculateFare) {
     var calculateFareBtn = null;
     var web4FareRetrySuccess = false;
     var fareTry = 0;
-    var web4FareRetryLimit = 15;
+    var web4FareRetryLimit = 20;
 
     function isWeb4FareBtnReady(btn) {
         if (!btn || !btn.isConnected) return false;
@@ -5138,7 +5139,7 @@ function getIRCTCErrorStatus(text) {
 // FIRST CONTINUE RETRY (WEB / WEB2 / WEB3)
 if (!isFirefoxWEB4PaymentCalculateFare) {
     var firstRetry = 0;
-    var firstRetryLimit = 15;
+    var firstRetryLimit = 20;
     var firstWaitCycles = 0;
     var firstWaitCycleLimit = 480;
 
@@ -5268,7 +5269,7 @@ if (noSeatDetectedOnReview) {
 }
 var continueBtn2 = null;
 var secondFindRetry = 0;
-var secondFindLimit = 15;
+var secondFindLimit = 20;
 var secondFindWaitCycles = 0;
 var secondFindWaitCycleLimit = 400;
 
@@ -5344,7 +5345,7 @@ if (isWEB4SecondContinue) {
 
 // SECOND CONTINUE RETRY - MAXIMUM 20 RETRIES
 var secondRetry = 0;
-var secondRetryLimit = 15;
+var secondRetryLimit = 20;
 var secondWaitCycles = 0;
 var secondWaitCycleLimit = 480;
 
@@ -5400,7 +5401,7 @@ if (
         );
 
         if (secondRetry > secondRetryLimit) {
-            return { success: false, error: 'Second Continue failed after 15 retries.', logs: diagnosticLogs };
+            return { success: false, error: 'Second Continue failed after 20 retries.', logs: diagnosticLogs };
         }
 
         closeAnyIRCTCErrors();
@@ -5835,61 +5836,155 @@ var retryProvider = isFirefoxWEB4Payment
                         payText.includes('unable to process') ||
                         payText.includes('please retry');
 
-                    if (hasPayErr) {
-                        payBookRetryAlreadyCounted = true;
-                        payBookRetry++;
-                        var rawErrSource = String(payErrorLatch || toastErr || payText || 'Unable to Process Request').trim();
-                        payErrorLatch = '';
-                        var detectedError = getIRCTCErrorStatus(rawErrSource);
-                        var safeStep = String(detectedError.step || 'UNABLE TO PROCESS REQUEST');
-                        var safeMsg =
-                            (safeStep === 'HIGH LOAD' ? 'High Load' : 'Unable to Process Request') +
-                            ' (' + activeProviderName + ' retry ' + payBookRetry + '/' + payBookRetryLimit + ')';
 
-                        closeAnyIRCTCErrors();
-                        await liveProgress(safeStep, safeMsg, 20);
+if (hasPayErr) {
+    payBookRetryAlreadyCounted = true;
+    payBookRetry++;
 
-                        if (payBookRetry >= payBookRetryLimit) {
-                            try { payErrorObserver.disconnect(); } catch (_) {}
-                            await liveProgress(
-                                safeStep,
-                                'Pay & Book failed after ' + payBookRetryLimit + ' retries.',
-                                0
-                            );
-                            return {
-                                success: false,
-                                error: 'Pay & Book failed: ' + safeMsg,
-                                logs: diagnosticLogs
-                            };
-                        }
-                        await new Promise(function(resolve) { setTimeout(resolve, getRandomRetryWaitMs()); });
-                        break;
-                    }
+    var rawErrSource = String(
+        payErrorLatch || toastErr || payText || 'Unable to Process Request'
+    ).replace(/\s+/g, ' ').trim();
 
-                    var actualQrReady = false;
-                    if (paymentIsPaytm) {
-                        var paytmImage = document.querySelector('img[data-key="qr-code"]');
-                        actualQrReady = !!(paytmImage && paytmImage.isConnected && paytmImage.offsetParent !== null && paytmImage.complete && paytmImage.naturalWidth >= 100 && paytmImage.naturalHeight >= 100);
-                    } else if (paymentIsPhonePe) {
-                        var phonepeCandidates = Array.from(document.querySelectorAll('img[src*="qr" i], img[alt*="qr" i], img[src^="blob:"], canvas'));
-                        actualQrReady = phonepeCandidates.some(function(el) {
-                            if (!el.isConnected || el.offsetParent === null) return false;
-                            if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
-                            return el instanceof HTMLCanvasElement && el.width >= 100 && el.height >= 100;
-                        });
-                    } else if (paymentIsRazorpay) {
-                        var razorpayCandidates = Array.from(document.querySelectorAll('img[alt="UPI QR Code"], img[alt*="qr" i], img[src*="qr" i], img[src^="blob:"], img[src^="data:image/"], canvas'));
-                        actualQrReady = razorpayCandidates.some(function(el) {
-                            if (!el || !el.isConnected) return false;
-                            var rect = el.getBoundingClientRect();
-                            var style = window.getComputedStyle(el);
-                            var visible = rect.width >= 100 && rect.height >= 100 && style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0;
-                            if (!visible) return false;
-                            if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
-                            if (el instanceof HTMLCanvasElement) return el.width >= 100 && el.height >= 100;
-                            return false;
-                        });
-                    }
+    payErrorLatch = '';
+
+    // Actual error message ko preserve karein
+    var actualErrorMessage = rawErrSource;
+
+    if (actualErrorMessage.length > 80) {
+    actualErrorMessage = 'Unable to Process Request';
+}
+
+    if (
+        !actualErrorMessage ||
+        actualErrorMessage.toLowerCase() === 'undefined' ||
+        actualErrorMessage.toLowerCase() === 'info undefined'
+    ) {
+        actualErrorMessage = 'Unable to Process Request';
+    }
+
+    var detectedError = getIRCTCErrorStatus(actualErrorMessage);
+    var safeStep = String(
+        detectedError.step || 'PAYMENT ERROR'
+    );
+
+    diagnosticLogs.push(
+        '[PAY & BOOK ERROR] Provider=' + activeProviderName +
+        ' | Retry=' + payBookRetry +
+        ' | Actual Error=' + actualErrorMessage
+    );
+
+    // 10 attempts ke baad booking stop
+    if (payBookRetry >= payBookRetryLimit) {
+
+        try {
+            payErrorObserver.disconnect();
+        } catch (_) {}
+
+        closeAnyIRCTCErrors();
+
+        var cleanFinalErr = String(actualErrorMessage || 'Unable to Process Request')
+            .replace(/\s+/g, ' ')
+            .trim();
+        var finalErrorMessage =
+            cleanFinalErr + ' | Retry ' + payBookRetryLimit + '/' + payBookRetryLimit;
+
+        diagnosticLogs.push(
+            '[PAYMENT STOPPED] ' + finalErrorMessage
+        );
+
+        await liveProgress(
+            safeStep,
+            finalErrorMessage,
+            0
+        );
+
+        return {
+            success: false,
+            error: finalErrorMessage,
+            logs: diagnosticLogs
+        };
+    }
+
+    // Retry ke dauran actual error aur retry count show karein
+    var cleanErrOnly = String(actualErrorMessage || 'Unable to Process Request')
+        .replace(/\s+/g, ' ')
+        .trim();
+    var retryErrorMessage =
+        cleanErrOnly + ' | Retry ' + payBookRetry + '/' + payBookRetryLimit;
+
+    await liveProgress(
+        safeStep,
+        retryErrorMessage,
+        20
+    );
+
+    closeAnyIRCTCErrors();
+
+    await new Promise(function(resolve) {
+        setTimeout(resolve, getRandomRetryWaitMs());
+    });
+
+    break;
+}
+
+   var phonepeErrorOnPage =
+    Boolean(payErrorLatch) ||
+    Boolean(toastErr) ||
+    /high load|unable to process(?: the)? request|please retry|payment failed|transaction failed|something went wrong|error occurred/i.test(payText);
+
+var actualQrReady = false;
+if (!phonepeErrorOnPage) {
+    if (paymentIsPaytm) {
+        var paytmImage = document.querySelector('img[data-key="qr-code"]');
+        actualQrReady = !!(
+            paytmImage &&
+            paytmImage.isConnected &&
+            paytmImage.offsetParent !== null &&
+            paytmImage.complete &&
+            paytmImage.naturalWidth >= 100 &&
+            paytmImage.naturalHeight >= 100
+        );
+    } else if (paymentIsPhonePe) {
+        var isPhonePeHost =
+            window.location.hostname.indexOf('phonepe.com') !== -1 ||
+            window.location.href.indexOf('phonepe') !== -1;
+        var phonepeCandidates = Array.from(
+            document.querySelectorAll('img[src*="qr" i], img[alt*="qr" i], canvas')
+        );
+        actualQrReady = isPhonePeHost && phonepeCandidates.some(function(el) {
+            if (!el.isConnected || el.offsetParent === null) return false;
+            var rect = el.getBoundingClientRect();
+            if (rect.width < 120 || rect.height < 120) return false;
+            if (el instanceof HTMLImageElement) {
+                return el.complete && el.naturalWidth >= 120 && el.naturalHeight >= 120;
+            }
+            return el instanceof HTMLCanvasElement && el.width >= 120 && el.height >= 120;
+        });
+    } else if (paymentIsRazorpay) {
+        var razorpayCandidates = Array.from(
+            document.querySelectorAll('img[alt="UPI QR Code"], img[alt*="qr" i], img[src*="qr" i], img[src^="blob:"], img[src^="data:image/"], canvas')
+        );
+        actualQrReady = razorpayCandidates.some(function(el) {
+            if (!el || !el.isConnected) return false;
+            var rect = el.getBoundingClientRect();
+            var style = window.getComputedStyle(el);
+            var visible =
+                rect.width >= 100 &&
+                rect.height >= 100 &&
+                style.display !== 'none' &&
+                style.visibility !== 'hidden' &&
+                Number(style.opacity) !== 0;
+            if (!visible) return false;
+            if (el instanceof HTMLImageElement) {
+                return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
+            }
+            if (el instanceof HTMLCanvasElement) {
+                return el.width >= 100 && el.height >= 100;
+            }
+            return false;
+        });
+    }
+}
 
                     if (actualQrReady) {
                         payBookSuccess = true;
@@ -6012,8 +6107,8 @@ var retryProvider = isFirefoxWEB4Payment
             throw new Error('Target closed');
         }
 
-        this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
         let paymentPageState = null;
+        let paymentPageError = '';
 
         const primaryExpectedPayment = String(
             bookingData.payment || bookingData.paymentType || bookingData.paymentMethod || ''
@@ -6172,11 +6267,34 @@ var retryProvider = isFirefoxWEB4Payment
                     throw new Error('IRCTC session logged out before QR page.');
                 }
 
-                const hasIrctcError = /high load|unable to process|please retry/i.test(state.text);
-                if (state.ready !== 'loading' && !hasIrctcError && state.actualQrReady && (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)) {
-                    paymentPageState = state;
+     const rawErrText = String(state?.text || '');
+                const hasIrctcError =
+                    /high load|unable to process(?: the)? request|please retry|payment failed|transaction failed/i.test(rawErrText);
+
+                if (hasIrctcError) {
+                    const errorMatch = rawErrText.match(
+                        /(?:Info\s*)?(?:Unable to Process(?: the)? Request|High Load|Please Retry|Payment Failed|Transaction Failed)(?:\s*!!)?/i
+                    );
+                    paymentPageError = errorMatch
+                        ? errorMatch[0].trim()
+                        : 'Unable to Process Request';
+
+                    this.sendBookingStatus(
+                        paymentPageError,
+                        'UNABLE TO PROCESS REQUEST',
+                        0
+                    );
                     break;
                 }
+
+if (
+    state.ready !== 'loading' &&
+    state.actualQrReady &&
+    (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)
+) {
+    paymentPageState = state;
+    break;
+}
 
                 // Agar kuch waits ke baad primary payment ka QR nahi aaya aur altPayment alag set hai, to activeExpectedPayment switch karein
                 if (
@@ -6190,9 +6308,21 @@ var retryProvider = isFirefoxWEB4Payment
             await new Promise(resolve => setTimeout(resolve, 200));
         }
 
-        if (!paymentPageState) {
-            throw new Error('Navigation ke baad selected provider ka actual QR 5 minutes mein verify nahi hua.');
-        }
+        if (paymentPageError) {
+    this.sendBookingStatus(
+        paymentPageError,
+        'UNABLE TO PROCESS REQUEST',
+        0
+    );
+
+    throw new Error(paymentPageError);
+}
+
+if (!paymentPageState) {
+    throw new Error(
+        'Navigation ke baad selected provider ka actual QR 5 minutes mein verify nahi hua.'
+    );
+}
 
         result = {
             success: true,
@@ -7711,7 +7841,7 @@ if (!clientTransactionId) {
             : null;
     // Use the SAME Puppeteer page used by the payment loop.
     // Do not close or click the feedback popup.
-    for (let attempt = 1; attempt <= 15 && !pagePNR; attempt++) {
+    for (let attempt = 1; attempt <= 20 && !pagePNR; attempt++) {
         try {
             if (!this.page || this.page.isClosed()) {
                 console.warn('[PNR] Payment page is not available.');
@@ -7793,7 +7923,7 @@ const paymentText =
     ).toLowerCase();
  // RETRY PNR EXTRACTION FROM CONFIRMATION PAGE
  // Feedback popup ko close nahi karna hai.
-for (let attempt = 1; attempt <= 15; attempt++) {
+for (let attempt = 1; attempt <= 20; attempt++) {
     if (
         confirmedPagePNR &&
         /^\d{10}$/.test(String(confirmedPagePNR))
