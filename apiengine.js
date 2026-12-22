@@ -2878,12 +2878,17 @@ if (isFirefoxWEB4) {
                         for (var ci = 0; ci < classCandidates.length; ci++) {
                             var el = classCandidates[ci];
                             var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                            var exactClassText = text.indexOf(wantedClassName) !== -1 && text.indexOf('(' + targetClass + ')') !== -1;
+                            var exactClassText =
+                                (text.indexOf(wantedClassName) !== -1 && text.indexOf('(' + targetClass + ')') !== -1) ||
+                                text === targetClass;
                             if (!exactClassText) continue;
 
-                            var smallerChildren = Array.from(el.querySelectorAll('button, a, label, span, div')).filter(function(child) {
+                           var smallerChildren = Array.from(el.querySelectorAll('button, a, label, span, div')).filter(function(child) {
                                 var childText = (child.innerText || child.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                                return childText.indexOf(wantedClassName) !== -1 && childText.indexOf('(' + targetClass + ')') !== -1;
+                                return (
+                                    (childText.indexOf(wantedClassName) !== -1 && childText.indexOf('(' + targetClass + ')') !== -1) ||
+                                    childText === targetClass
+                                );
                             });
                             if (smallerChildren.length > 0) continue;
 
@@ -3546,6 +3551,45 @@ if (isFirefoxWEB4DateFlow) {
 
                             diagnosticLogs.push("Looking for date: " + targetDay + " " + targetMonth);
 
+                            var MONTHS_SHORT = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+                            var MONTHS_FULL = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
+
+                            function parseUniversalJourneyDate(raw) {
+                                var s = String(raw || '').trim();
+                                var y = '', mIdx = -1, d = -1;
+                                var m1 = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+                                var m2 = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+                                var m3 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+                                if (m1) { y = m1[1]; mIdx = parseInt(m1[2], 10) - 1; d = parseInt(m1[3], 10); }
+                                else if (m2) { d = parseInt(m2[1], 10); mIdx = parseInt(m2[2], 10) - 1; y = m2[3]; }
+                                else if (m3) { y = m3[1]; mIdx = parseInt(m3[2], 10) - 1; d = parseInt(m3[3], 10); }
+                                if (isNaN(d) || mIdx < 0 || mIdx > 11) return null;
+                                return { year: y, monthIdx: mIdx, day: d, shortM: MONTHS_SHORT[mIdx], fullM: MONTHS_FULL[mIdx], mNum: mIdx + 1 };
+                            }
+
+                            function isUniversalDateMatch(text, info) {
+                                if (!info || !text) return false;
+                                var norm = String(text).replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+                                if (!norm) return false;
+                                var years = norm.match(/\b(20\d{2})\b/g);
+                                if (years && info.year && years.indexOf(info.year) === -1) return false;
+                                var dP = '(?:0?' + info.day + ')';
+                                var mP = '(?:' + info.shortM + '|' + info.fullM + ')';
+                                var nP = '(?:0?' + info.mNum + ')';
+                                return (
+                                    new RegExp('(^|[^A-Z0-9])' + dP + '[\\s,.-]*' + mP + '(?=$|[^A-Z0-9])', 'i').test(norm) ||
+                                    new RegExp('(^|[^A-Z0-9])' + mP + '[\\s,.-]*' + dP + '(?=$|[^A-Z0-9])', 'i').test(norm) ||
+                                    new RegExp('(^|[^0-9])' + dP + '[/-]' + nP + '(?:[/-](?:20)?\\d{2})?(?=$|[^0-9])').test(norm) ||
+                                    new RegExp('(^|[^0-9])20\\d{2}[-/]' + nP + '[-/]' + dP + '(?=$|[^0-9])').test(norm)
+                                );
+                            }
+
+                            var universalDateInfo = parseUniversalJourneyDate(payload.journeyDate);
+                            if (universalDateInfo) {
+                                targetDay = String(universalDateInfo.day);
+                                targetMonth = universalDateInfo.shortM.charAt(0) + universalDateInfo.shortM.slice(1).toLowerCase();
+                            }
+
                             var freshDateCardTrain = null;
                             var dateTrainCards = Array.from(
                                 document.querySelectorAll('p-accordionTab, div.train-avl-col, div.form-group')
@@ -3623,30 +3667,47 @@ var isBoxActuallyVisible = function(el) {
                                 };
 
                                 var findExactDateBoxInCard = function(card) {
-                                    if (!card || !card.isConnected) return null;
-                                    var dayNum = parseInt(targetDay, 10);
-                                    var dateRegex = (!isNaN(dayNum) && targetMonth)
-                                        ? new RegExp('(^|[^0-9])0?' + dayNum + '\\s*' + targetMonth + '(\\b|$)', 'i')
-                                        : null;
-                                    var avlRegex = /(AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT\s*AVAILABLE)/i;
-
-                                    var dateBoxes = Array.from(
+                                    if (!card || !card.isConnected || !universalDateInfo) return null;
+                                    var avlRegex = /(AVAILABLE|AVL|TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL|RAC|REGRET|NOT\s*AVAILABLE|TRAIN\s*DEPARTED)/i;
+                                    var candidates = Array.from(
                                         card.querySelectorAll('div.avl-date, div.pre-avl, div.box-avl, td, div.ng-star-inserted, span, button, a, label')
                                     ).filter(function(el) {
-                                        if (!isBoxActuallyVisible(el)) return false;
+                                        if (!el || !el.isConnected) return false;
                                         if (el.querySelectorAll('div.avl-date, div.pre-avl, div.box-avl').length > 0) return false;
                                         var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                                        return txt.length > 0 && txt.length <= 140 && avlRegex.test(txt);
+                                        return txt.length > 0 && txt.length <= 160 && avlRegex.test(txt);
                                     });
 
-                                    if (dateBoxes.length === 0) return null;
-
-                                    if (!dateRegex) return null;
-                                    var exactDayBox = dateBoxes.find(function(el) {
-                                        var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                                        return dateRegex.test(txt);
+                                    var visibleMatches = candidates.filter(function(el) {
+                                        if (!isBoxActuallyVisible(el)) return false;
+                                        return isUniversalDateMatch(el.innerText || el.textContent || '', universalDateInfo);
                                     });
-                                    return exactDayBox || null;
+
+                                    if (visibleMatches.length > 0) {
+                                        visibleMatches.sort(function(a, b) {
+                                            return (a.innerText || '').length - (b.innerText || '').length;
+                                        });
+                                        return visibleMatches[0].closest('div.avl-date, div.pre-avl, div.box-avl, td') || visibleMatches[0];
+                                    }
+
+                                    var anyMatch = candidates.find(function(el) {
+                                        return isUniversalDateMatch(el.innerText || el.textContent || '', universalDateInfo);
+                                    });
+                                    if (anyMatch) {
+                                        try { anyMatch.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' }); } catch (_) {}
+                                    }
+
+                                    var scrollers = Array.from(card.querySelectorAll('div, td, ul')).filter(function(s) {
+                                        return s.scrollWidth > s.clientWidth + 10;
+                                    });
+                                    for (var sc = 0; sc < scrollers.length; sc++) {
+                                        if (scrollers[sc].scrollLeft + scrollers[sc].clientWidth < scrollers[sc].scrollWidth - 4) {
+                                            scrollers[sc].scrollLeft = Math.min(scrollers[sc].scrollWidth, scrollers[sc].scrollLeft + 260);
+                                        } else {
+                                            scrollers[sc].scrollLeft = 0;
+                                        }
+                                    }
+                                    return null;
                                 };
 
                            
@@ -3879,20 +3940,16 @@ continue;
     if (!card || !targetDay || !targetMonth) return false;
 
     var refreshedCard = findFreshTrainCard() || card;
-    var dayNumResel = parseInt(targetDay, 10);
-    var reselRegex = (!isNaN(dayNumResel) && targetMonth)
-        ? new RegExp('(^|[^0-9])0?' + dayNumResel + '\\s*' + targetMonth + '(\\b|$)', 'i')
-        : null;
-    if (!reselRegex) return false;
+    if (!universalDateInfo || typeof isUniversalDateMatch !== 'function') return false;
 
     var retryDateEl = Array.from(refreshedCard.querySelectorAll('div,td,span,button,a'))
         .sort(function(a, b) { return a.querySelectorAll('*').length - b.querySelectorAll('*').length; })
         .find(function(el) {
             var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
             return (
-                reselRegex.test(t) &&
+                isUniversalDateMatch(t, universalDateInfo) &&
                 (t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1) &&
-                t.length < 80
+                t.length < 120
             );
         });
     if (retryDateEl) {
@@ -3980,11 +4037,8 @@ continue;
                                 var hasAvl = t.indexOf('AVL') !== -1 || t.indexOf('WL') !== -1 || t.indexOf('AVAILABLE') !== -1 || t.indexOf('RAC') !== -1;
                                 if (!hasAvl) return false;
                                 if (!wantedTxt) return false;
-                                var dayNumRetry = parseInt(targetDay, 10);
-                                var retryDateRegex = (!isNaN(dayNumRetry) && targetMonth)
-                                    ? new RegExp('(^|[^0-9])0?' + dayNumRetry + '\\s*' + targetMonth + '(\\b|$)', 'i')
-                                    : null;
-                                return retryDateRegex ? retryDateRegex.test(t) : (t.indexOf(wantedTxt) !== -1);
+                               if (!universalDateInfo || typeof isUniversalDateMatch !== 'function') return false;
+                                return isUniversalDateMatch(t, universalDateInfo);
                             }) || null;
                         };
 
@@ -4277,6 +4331,13 @@ continue;
 
             diagnosticLogs.push("Passenger page + form ready.");
             await liveProgress('PASSENGER DETAILS', 'FILLING PASSENGER DETAILS....', 60);
+            var psgnPageTextNow = String((document.body && (document.body.innerText || document.body.textContent)) || '')
+                .replace(/\s+/g, ' ').trim();
+            if (/insufficient number of required berth/i.test(psgnPageTextNow) && /not\s+available/i.test(psgnPageTextNow)) {
+                diagnosticLogs.push('STOP (Passenger Page): Insufficient berth / NOT AVAILABLE popup detected.');
+                await liveProgress('NOT AVAILABLE SEAT', 'NOT AVAILABLE SEAT', 0);
+                return { success: false, cancelled: true, noSeatAvailable: true, error: 'NOT AVAILABLE SEAT', logs: diagnosticLogs };
+            }
 
             var passengers = payload.passengers || [];
             if (passengers.length === 0) {
@@ -5098,7 +5159,10 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
         var firstContinuePageText = String(document.body && document.body.innerText || '');
         var insufficientBerthPopup =
             /insufficient number of required berth/i.test(firstContinuePageText) &&
-            /\b(?:TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL)\s*\d+\s*\/\s*(?:WL\s*)?\d+\b/i.test(firstContinuePageText);
+            (
+                /\b(?:TQWL|GNWL|RLWL|PQWL|RQWL|RSWL|WL)\s*\d+\s*\/\s*(?:WL\s*)?\d+\b/i.test(firstContinuePageText) ||
+                /\bnot\s+available\b/i.test(firstContinuePageText)
+            );
 
         if (insufficientBerthPopup) {
             diagnosticLogs.push('NO SEAT AVAILABLE: IRCTC waitlist confirmation detected. Booking stopped.');
@@ -5147,12 +5211,8 @@ closeAnyIRCTCErrors();
             continue;
         }
 
-        // Agar error nahi hai lekin Continue button disabled/stuck hai aur review page nahi aaya
-        var stuckContinueBtn1 = findContinueButton(false);
-        if (stuckContinueBtn1 && !wait && firstWaitCycles % 10 === 0) {
-            stuckContinueBtn1.click();
-            diagnosticLogs.push("First Continue re-clicked (waiting for Review Journey page).");
-        }
+        // Blind re-click hataya gaya: IRCTC loading ke dauran duplicate click karne se /nget/error (logout) de deta hai.
+        // Retry sirf upar wale if (popup) error block mein hi hoga.
     }
 }
 
@@ -5378,15 +5438,7 @@ closeAnyIRCTCErrors();
         break;
     }
 
-    // Agar abhi bhi Review page par Continue button dikh raha hai aur processing nahi chal rahi, to retry click karein
-    var stillOnReviewBtn = isWEB4SecondContinue
-        ? (findWeb4ContinueToPaymentBtn() || findContinueButton(isWEB4SecondContinue))
-        : findContinueButton(isWEB4SecondContinue);
-    if (stillOnReviewBtn && secondWaitCycles % 10 === 0) {
-        if (isWEB4SecondContinue) clickWeb4ElementReal(stillOnReviewBtn);
-        else stillOnReviewBtn.click();
-        diagnosticLogs.push("Second Continue re-clicked (waiting for payment page).");
-    }
+    // Blind re-click hataya gaya taaki loading ke dauran double-click se /nget/error na aaye.
 }
             await liveProgress('PAYMENT PAGE', 'INITILIZE PAYMENT.....', 70);
 
