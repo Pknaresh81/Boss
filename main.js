@@ -3545,19 +3545,6 @@ win.webContents.on('did-navigate', async (event, url) => {
 });
 
 
-// ==========================================
-    // FORCE CLOSE ALL WINDOWS & PROCESSES ON DASHBOARD CLOSE
-    // ==========================================
-    win.on('closed', () => {
-        win = null;
-        // Electron process level exit to immediately close mini-windows and child processes
-        app.exit(0); 
-    });
-
-
-    // Load your app URL or file here (e.g., win.loadURL(...))
-
-
     // Real Chrome User-Agent set kar rahe hain
     const realUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     win.webContents.setUserAgent(realUserAgent);
@@ -3587,8 +3574,11 @@ win.webContents.on('did-navigate', async (event, url) => {
     }
 );
    
-    win.on('closed', () => {
+   win.on('closed', () => {
         win = null;
+        if (BrowserWindow.getAllWindows().length === 0 && process.platform !== 'darwin') {
+            app.quit();
+        }
     });
 }
 

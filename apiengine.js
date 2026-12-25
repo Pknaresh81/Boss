@@ -246,6 +246,20 @@ async detectRetryPageStatus() {
             return { present: true, validFormat: false, expired: null, expiresAt: null, reason: 'JWT payload could not be decoded' };
         }
     }
+
+    getBrowserJwtToken() {
+        const token = String(this.irctcAccessToken || '')
+            .trim()
+            .replace(/^Bearer\s+/i, '');
+        if (!token) return '';
+        const info = this.inspectJwtExpiry(token);
+        if (info && info.expired === true) {
+            this.sendDiagnostic('JWT_EXPIRED', 'Captured IRCTC JWT token expired.', info);
+            return '';
+        }
+        return token;
+    }
+
     async getBrowserHealth() {
         if (!this.page || this.page.isClosed()) {
             return { connected: false, browserType: this.browserType, url: null, title: null, reason: 'Browser page is closed or unavailable' };
@@ -1594,15 +1608,17 @@ async autoRestoreSession() {
         return data.captchaUrl || data.captchaImage || data.captcha || null;
     }
     // COMMON HEADERS
-   async getHeaders() {
-    return {
-        'Accept': 'application/json, text/plain, */*',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'Content-Type': 'application/json',
-        'Client-Device-Id': 'WEB',
-        'X-Requested-With': 'XMLHttpRequest'
-    };
-}
+   async getHeaders(cookieHeader = '', referer = '') {
+        const headers = {
+            'Accept': 'application/json, text/plain, */*',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Content-Type': 'application/json',
+            'Client-Device-Id': 'WEB',
+            'X-Requested-With': 'XMLHttpRequest'
+        };
+        if (referer) headers['Referer'] = String(referer);
+        return headers;
+    }
     // SAFE RESPONSE PARSER
     async parseResponse(response) {
         try {
@@ -1807,7 +1823,8 @@ return responseData;
             fromStn,
             toStn,
             classTp,
-            quotaCd,            
+            quotaCd,
+            accessToken
         };
         const script = `
             (async () => {
@@ -2132,17 +2149,20 @@ result = await this.page.evaluate(script);
         }
 
         function detectIRCTCLogoutOrErrorPage() {
-            var href = String((window.location && window.location.href) || '').toLowerCase();
+            var pathname = String((window.location && window.location.pathname) || '').toLowerCase();
             var txt = String((document.body && (document.body.innerText || document.body.textContent)) || '')
                 .replace(/\s+/g, ' ')
                 .trim()
                 .toLowerCase();
 
-            if (href.indexOf('/nget/error') !== -1 || txt.indexOf('sorry!!! please try again') !== -1 || txt.indexOf('click here to login') !== -1) {
-                return 'IRCTC session expired / error page (/nget/error).';
+            if (pathname.indexOf('/nget/error') !== -1) {
+                return 'IRCTC session expired / error page (/nget/error) | URL=' + window.location.href + ' | BODY=' + txt.slice(0, 180);
+            }
+            if (txt.indexOf('click here to login') !== -1) {
+                return 'IRCTC login redirect text detected | URL=' + window.location.href + ' | BODY=' + txt.slice(0, 180);
             }
             if (txt.indexOf('session expired') !== -1 || txt.indexOf('please login to continue') !== -1) {
-                return 'IRCTC session logged out.';
+                return 'IRCTC session logged out | URL=' + window.location.href + ' | BODY=' + txt.slice(0, 180);
             }
             return '';
         }
@@ -4866,11 +4886,13 @@ continue;
                 if (targetUpiLabel) {
                     var radioInput = targetUpiLabel.querySelector('input') || targetUpiLabel.closest('p-radiobutton, .p-radiobutton')?.querySelector('input') || targetUpiLabel;
                     if (radioInput) {
-                        radioInput.scrollIntoView({ behavior: 'auto', block: 'center' });
-                        await new Promise(function(r) { setTimeout(r, 200); });
-                        radioInput.click();
-                        upiSelected = true;
-                        diagnosticLogs.push("Successfully selected the lower BHIM/UPI payment option.");
+                       radioInput.scrollIntoView({ behavior: 'auto', block: 'center' });
+                       await new Promise(function(r) { setTimeout(r, 200); });
+                       if (!radioInput.checked) {
+                       radioInput.click();
+                       }
+                       upiSelected = true;
+                       diagnosticLogs.push("Successfully selected the lower BHIM/UPI payment option.");
                     }
                 }
                 if (!upiSelected) {
@@ -5102,16 +5124,19 @@ fareResponseDetected = true;
 
 } else {
  var anyPaymentChecked = Array.from(document.querySelectorAll('input[type="radio"]')).some(function(r) { return r.checked; });
- if (!anyPaymentChecked) {
-     var fallbackUpi = Array.from(document.querySelectorAll('p-radiobutton')).find(function(el) {
-         var txt = (el.innerText || '').toUpperCase();
-         return txt.includes('BHIM/UPI') && !txt.includes('UPI_CC');
-     });
-     if (fallbackUpi) {
-         var radioBox = fallbackUpi.querySelector('.ui-radiobutton-box, .p-radiobutton-box') || fallbackUpi;
-         radioBox.click();
-     }
- }
+if (!anyPaymentChecked) {
+    var fallbackUpi = Array.from(document.querySelectorAll('p-radiobutton')).find(function(el) {
+        var txt = (el.innerText || '').toUpperCase();
+        return txt.includes('BHIM/UPI') && !txt.includes('UPI_CC');
+    });
+    if (fallbackUpi) {
+        var fbInput = fallbackUpi.querySelector('input[type="radio"]');
+        if (!fbInput || !fbInput.checked) {
+            var radioBox = fallbackUpi.querySelector('.ui-radiobutton-box, .p-radiobutton-box') || fallbackUpi;
+            radioBox.click();
+        }
+    }
+}
 
     var continueBtn1 = findContinueButton(false);
     if (!continueBtn1) {
@@ -5122,8 +5147,9 @@ fareResponseDetected = true;
     if (!continueBtn1) {
         return { success: false, error: 'Booking Failed...', logs: diagnosticLogs };
     }
-    continueBtn1.click();
-    diagnosticLogs.push('First Continue Button clicked.');
+  window.__bossFirstContinueClickedAt = Date.now();
+continueBtn1.click();
+diagnosticLogs.push('First Continue Button clicked at ' + window.__bossFirstContinueClickedAt);
 }
 
 function getIRCTCErrorStatus(text) {
@@ -5150,11 +5176,17 @@ if (!isFirefoxWEB4PaymentCalculateFare) {
         }
         await new Promise(function(r) { setTimeout(r, 500); });
 
+        var sinceFirstClick = Date.now() - (window.__bossFirstContinueClickedAt || 0);
+if (firstWaitCycles === 1 && sinceFirstClick < 1200) {
+    await new Promise(function(r) { setTimeout(r, 1200 - sinceFirstClick); });
+}
+
         var ngetErr1 = detectIRCTCLogoutOrErrorPage();
         if (ngetErr1) {
-            diagnosticLogs.push('STOP (First Continue): ' + ngetErr1);
-            await liveProgress('SESSION LOGGED OUT', 'IRCTC LOGGED OUT / ERROR PAGE', 0);
-            return { success: false, error: ngetErr1, logs: diagnosticLogs };
+            var shortLogoutMsg = 'SESSION LOGGED OUT: IRCTC SESSION EXPIRED';
+            diagnosticLogs.push('STOP (First Continue): ' + shortLogoutMsg);
+            await liveProgress('SESSION LOGGED OUT', shortLogoutMsg, 0);
+            return { success: false, error: shortLogoutMsg, logs: diagnosticLogs };
         }
 
         var firstContinuePageText = String(document.body && document.body.innerText || '');
@@ -5523,13 +5555,14 @@ closeAnyIRCTCErrors();
             var altIsPaytm = selectedAltPayment.indexOf('PAYTM') !== -1;
             var altIsPhonePe = selectedAltPayment.indexOf('PHONEPE') !== -1;
             var altIsRazorpay = selectedAltPayment.indexOf('RAZORPAY') !== -1;
-            var hasValidAlt = Boolean(
-                selectedAltPayment &&
-                selectedAltPayment !== selectedPayment &&
-                (altIsPaytm || altIsPhonePe || altIsRazorpay)
-            );
             var altProviderName = altIsPaytm ? 'PAYTM' : altIsPhonePe ? 'PHONEPE' : altIsRazorpay ? 'RAZORPAY' : '';
             var altWeb4Name = altIsPaytm ? 'Paytm' : altIsPhonePe ? 'PhonePe' : altIsRazorpay ? 'Razorpay' : '';
+            var hasValidAlt = Boolean(
+                selectedAltPayment &&
+                (altIsPaytm || altIsPhonePe || altIsRazorpay) &&
+                altProviderName &&
+                altProviderName !== providerName
+            );
 
             function isUsableProviderElement(el) {
                 if (!el || !el.isConnected || el.disabled === true) return false;
@@ -5623,11 +5656,11 @@ closeAnyIRCTCErrors();
                     break;
                 }
 
-                if (hasValidAlt && (isPaymentProviderListLoaded() || pollCount >= 10)) {
+                if (hasValidAlt && isPaymentProviderListLoaded()) {
                     if (!altFallbackLogged) {
                         altFallbackLogged = true;
                         diagnosticLogs.push(
-                            '[ALT CHECK] Primary [' + providerName + '] not found yet. Checking alt [' + altProviderName + '] (raw altPayment="' + selectedAltPayment + '").'
+                            '[ALT CHECK] Primary [' + providerName + '] not available on loaded list. Switching immediately to alt [' + altProviderName + '] (raw altPayment="' + selectedAltPayment + '").'
                         );
                     }
                     var altFound = findProviderOnScreen(altProviderName, altWeb4Name);
@@ -5640,7 +5673,7 @@ closeAnyIRCTCErrors();
                         paymentIsPhonePe = altIsPhonePe;
                         paymentIsRazorpay = altIsRazorpay;
                         diagnosticLogs.push(
-                            'Primary payment [' + selectedPayment + '] not available; switched to alternative [' + selectedAltPayment + '].'
+                            'Primary payment [' + selectedPayment + '] not available; immediately switched to alternative [' + selectedAltPayment + '].'
                         );
                         break;
                     }
@@ -5666,7 +5699,6 @@ closeAnyIRCTCErrors();
                 return { success: false, error: 'Side mein ' + activeProviderName + ' option nahi mila.', logs: diagnosticLogs };
             }
 
-            try { providerElement.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
             try { providerElement.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
             if (isFirefoxWEB4Payment) {
                 clickWeb4ElementReal(providerElement);
@@ -5836,6 +5868,31 @@ var retryProvider = isFirefoxWEB4Payment
                         payText.includes('unable to process') ||
                         payText.includes('please retry');
 
+                        var hrefNow = String(window.location.href || '');
+                    var onGatewayPage =
+                        /phonepe\.com|razorpay\.com|paytm/i.test(hrefNow) &&
+                        !/\/nget\/|\/eticket\//i.test(hrefNow);
+
+                    if (onGatewayPage) {
+                        payErrorLatch = '';
+                        try { payErrorObserver.disconnect(); } catch (_) {}
+                        await liveProgress('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
+
+                        var quickQrNow = Array.from(
+                            document.querySelectorAll('img[data-key="qr-code"], img[alt="UPI QR Code"], img[src*="qr" i], img[alt*="qr" i], img[src^="blob:"], canvas')
+                        ).some(function(el) {
+                            if (!el || !el.isConnected || el.offsetParent === null) return false;
+                            var r = el.getBoundingClientRect();
+                            if (r.width < 100 || r.height < 100) return false;
+                            if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
+                            return el instanceof HTMLCanvasElement && el.width >= 100 && el.height >= 100;
+                        });
+
+                        if (quickQrNow) {
+                            payBookSuccess = true;
+                            break;
+                        }
+                    }
 
 if (hasPayErr) {
     payBookRetryAlreadyCounted = true;
@@ -5987,6 +6044,9 @@ if (!phonepeErrorOnPage) {
 }
 
                     if (actualQrReady) {
+                        payErrorLatch = '';
+                        try { payErrorObserver.disconnect(); } catch (_) {}
+                        await liveProgress('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
                         payBookSuccess = true;
                         break;
                     }
@@ -6120,7 +6180,8 @@ if (!phonepeErrorOnPage) {
         let activeExpectedPayment = primaryExpectedPayment || altExpectedPayment;
         if (!activeExpectedPayment) throw new Error('Navigation recovery mein payment method nahi mila.');
 
-        let razorpayShowQrClicked = false;
+     let razorpayShowQrClicked = false;
+        let waitingStatusSent = false;
         const paymentVerificationDeadline = Date.now() + (5 * 60 * 1000);
         for (let i = 0; Date.now() < paymentVerificationDeadline; i++) {
             if (!this.page || this.page.isClosed()) break;
@@ -6217,43 +6278,74 @@ if (!phonepeErrorOnPage) {
                 }
 
                 const state = await this.page.evaluate((expectedPayment) => {
-                    function validImage(el) {
-                        return !!(el && el.isConnected && el.offsetParent !== null && el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100);
-                    }
-                    let actualQrReady = false;
-                    let qrType = '';
-                    let phonePeUrlVerified = false;
-                    if (expectedPayment.startsWith('PAYTM')) {
-                        actualQrReady = validImage(document.querySelector('img[data-key="qr-code"]'));
-                        if (actualQrReady) qrType = 'PAYTM QR';
-                    } else if (expectedPayment.startsWith('RAZORPAY')) {
-                        actualQrReady = validImage(document.querySelector('img[alt="UPI QR Code"]'));
-                        if (actualQrReady) qrType = 'RAZORPAY QR';
-                    } else if (expectedPayment.startsWith('PHONEPE')) {
-                        try {
-                            const currentUrl = new URL(window.location.href);
-                            phonePeUrlVerified = currentUrl.protocol === 'https:' && currentUrl.hostname === 'mercury-t2.phonepe.com' && currentUrl.pathname === '/transact/sltv3' && Boolean(currentUrl.searchParams.get('token'));
-                        } catch (_) { phonePeUrlVerified = false; }
-                        const qrReady = Array.from(document.querySelectorAll('img[src*="qr" i], img[alt*="qr" i], img[src^="blob:"], canvas')).some(el => {
-                            if (!el.isConnected) return false;
-                            const style = window.getComputedStyle(el);
-                            const rect = el.getBoundingClientRect();
-                            if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0 || rect.width <= 0 || rect.height <= 0) return false;
-                            if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
-                            return el instanceof HTMLCanvasElement && el.width >= 100 && el.height >= 100;
-                        });
-                        actualQrReady = phonePeUrlVerified && qrReady;
-                        if (actualQrReady) qrType = 'PHONEPE QR';
-                    }
-                    return {
-                        url: window.location.href,
-                        ready: document.readyState,
-                        text: String(document.body?.innerText || '').slice(0, 15000),
-                        actualQrReady,
-                        qrType,
-                        providerUrlVerified: phonePeUrlVerified
-                    };
-                }, activeExpectedPayment);
+    function validImage(el) {
+        return !!(el && el.isConnected && el.offsetParent !== null && el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100);
+    }
+    let actualQrReady = false;
+    let qrType = '';
+    let providerUrlVerified = false;
+    const host = (window.location.hostname || '').toLowerCase();
+    const isPaytmHost = host.includes('paytmpayments.com') || host.includes('paytm.com');
+    const isPhonePeHost = host.includes('phonepe.com');
+    const isRazorpayHost = host.includes('razorpay.com');
+
+    if (isPaytmHost) {
+        providerUrlVerified = window.location.protocol === 'https:' && /\/processTransaction/i.test(window.location.pathname);
+        const qrEl =
+            document.querySelector('img[data-key="qr-code"]') ||
+            Array.from(document.querySelectorAll('img, canvas, svg')).find(el => {
+                if (!el.isConnected) return false;
+                const style = window.getComputedStyle(el);
+                const rect = el.getBoundingClientRect();
+                if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+                if (rect.width < 100 || rect.height < 100) return false;
+                if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
+                if (el instanceof HTMLCanvasElement) return el.width >= 100 && el.height >= 100;
+                return el.tagName.toLowerCase() === 'svg';
+            });
+        actualQrReady = providerUrlVerified && Boolean(qrEl);
+        if (actualQrReady) qrType = 'PAYTM QR';
+    } else if (isPhonePeHost) {
+        try {
+            const currentUrl = new URL(window.location.href);
+            providerUrlVerified =
+                currentUrl.protocol === 'https:' &&
+                currentUrl.hostname.endsWith('phonepe.com') &&
+                Boolean(currentUrl.searchParams.get('token') || currentUrl.pathname.includes('/transact/'));
+        } catch (_) { providerUrlVerified = false; }
+        const qrReady = Array.from(document.querySelectorAll('img, canvas, svg')).some(el => {
+            if (!el.isConnected) return false;
+            const style = window.getComputedStyle(el);
+            const rect = el.getBoundingClientRect();
+            if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+            if (rect.width < 100 || rect.height < 100) return false;
+            if (el instanceof HTMLImageElement) return el.complete && el.naturalWidth >= 100 && el.naturalHeight >= 100;
+            if (el instanceof HTMLCanvasElement) return el.width >= 100 && el.height >= 100;
+            return el.tagName.toLowerCase() === 'svg';
+        });
+        actualQrReady = providerUrlVerified && qrReady;
+        if (actualQrReady) qrType = 'PHONEPE QR';
+    } else if (isRazorpayHost || expectedPayment.startsWith('RAZORPAY')) {
+        providerUrlVerified = window.location.protocol === 'https:';
+        actualQrReady = providerUrlVerified && validImage(document.querySelector('img[alt="UPI QR Code"]'));
+        if (actualQrReady) qrType = 'RAZORPAY QR';
+    }
+
+    return {
+        url: window.location.href,
+        ready: document.readyState,
+        text: String(document.body?.innerText || '').slice(0, 15000),
+        actualQrReady,
+        qrType,
+        providerUrlVerified
+    };
+}, activeExpectedPayment);
+
+
+if (state && state.actualQrReady) {
+    paymentPageState = state;
+    break;
+}
 
                 const isLoggedOutPage =
                     /\/nget\/train-search|\/eticket\/train-search|login/i.test(String(state.url || '')) ||
@@ -6267,7 +6359,7 @@ if (!phonepeErrorOnPage) {
                     throw new Error('IRCTC session logged out before QR page.');
                 }
 
-     const rawErrText = String(state?.text || '');
+                const rawErrText = String(state?.text || '');
                 const hasIrctcError =
                     /high load|unable to process(?: the)? request|please retry|payment failed|transaction failed/i.test(rawErrText);
 
@@ -6287,50 +6379,63 @@ if (!phonepeErrorOnPage) {
                     break;
                 }
 
-if (
-    state.ready !== 'loading' &&
-    state.actualQrReady &&
-    (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)
-) {
-    paymentPageState = state;
-    break;
-}
-
-                // Agar kuch waits ke baad primary payment ka QR nahi aaya aur altPayment alag set hai, to activeExpectedPayment switch karein
-                if (
-                    i === 2 &&
-                    altExpectedPayment &&
-                    altExpectedPayment !== activeExpectedPayment
-                ) {
-                    activeExpectedPayment = altExpectedPayment;
+                if (!waitingStatusSent && state.ready !== 'loading') {
+                    waitingStatusSent = true;
+                    this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
                 }
-            } catch (_) {}
+
+                if (
+                    state.ready !== 'loading' &&
+                    state.actualQrReady &&
+                    (!activeExpectedPayment.startsWith('PHONEPE') || state.providerUrlVerified === true)
+                ) {
+                    paymentPageState = state;
+                    break;
+                }
+
+           } catch (recErr) {
+                const recMsg = String(recErr?.message || recErr || '');
+                if (/Target closed|Session closed|Object has been destroyed|Protocol error|Connection closed/i.test(recMsg)) {
+                    console.warn('[QR RECOVERY] Browser/target disconnected:', recMsg);
+                    break;
+                }
+            }
             await new Promise(resolve => setTimeout(resolve, 200));
         }
 
         if (paymentPageError) {
-    this.sendBookingStatus(
-        paymentPageError,
-        'UNABLE TO PROCESS REQUEST',
-        0
-    );
+            this.sendBookingStatus(
+                paymentPageError,
+                'UNABLE TO PROCESS REQUEST',
+                0
+            );
+            throw new Error(paymentPageError);
+        }
 
-    throw new Error(paymentPageError);
-}
+        if (!paymentPageState) {
+            throw new Error(
+                'Navigation ke baad selected provider ka actual QR 5 minutes mein verify nahi hua.'
+            );
+        }
 
-if (!paymentPageState) {
-    throw new Error(
-        'Navigation ke baad selected provider ka actual QR 5 minutes mein verify nahi hua.'
-    );
-}
+        
+result = {
+    success: true,
 
-        result = {
-            success: true,
-            paymentMethod: activeExpectedPayment,
-            totalFare: backendRealFare,
-            logs: ['Navigation detect hui.', 'Actual provider QR verify hua: ' + paymentPageState.qrType],
-            message: 'Actual payment QR verified after navigation.'
-        };
+    // Final payment method actual verified QR se hi aayega
+    paymentMethod: paymentPageState.qrType,
+
+    totalFare: backendRealFare,
+
+    logs: [
+        'Navigation detect hui.',
+        'Selected provider: ' + paymentPageState.qrType,
+        'Actual provider QR verify hua: ' + paymentPageState.qrType
+    ],
+
+    message: 'Actual payment QR verified after navigation.'
+};
+
     }
 
     console.log('\n================ AUTOMATION LOGS ===============');
@@ -6339,6 +6444,26 @@ if (!paymentPageState) {
     }
     console.log('================================================\n');
 
+    if ((!result || !result.success) && /RAZORPAY|PHONEPE|PAYTM/i.test(String(bookingData.payment || ''))) {
+        try {
+            const pages = await this.page.browser().pages();
+            const gatewayPage = pages.find(p =>
+                !p.isClosed() &&
+                /checkout-hosted\.razorpay\.com\/orders\/|mercury-t2\.phonepe\.com|paytm/i.test(p.url())
+            );
+            if (gatewayPage) {
+                this.sendBookingStatus('WAITING FOR QR CODE...', 'WAITING FOR QR CODE...', 78);
+                result = {
+                    success: true,
+                    paymentMethod: String(bookingData.payment || '').toUpperCase(),
+                    totalFare: backendRealFare,
+                    logs: ['Gateway QR page detected after retry.'],
+                    message: 'Gateway QR page opened after retry.'
+                };
+            }
+        } catch (_) {}
+    }
+    
     if (!result || !result.success) {
     const errMsg = String(result?.error || 'Pay & Book failed: Unable to Process Request.').trim();
     const isLoggedOutErr = /logged out|session expired|login/i.test(errMsg);
@@ -6599,10 +6724,7 @@ console.log(
 }
 // CAPTURE IRCTC ACCESS TOKEN DURING LOGIN
 this.irctcAccessToken = "";
-let resolveTokenCapture;
-const tokenCapturePromise = new Promise(resolve => {
-    resolveTokenCapture = resolve;
-});
+this.irctcTokenCount = 0;
 const tokenResponseHandler = async (response) => {
     try {
         const responseUrl = new URL(response.url());
@@ -6615,18 +6737,15 @@ const tokenResponseHandler = async (response) => {
         }
         if (!response.ok()) return;
         const data = await response.json();
+        const foundKeys = Object.keys(data || {}).filter(k => /token/i.test(k) && data[k]);
         if (
             typeof data?.access_token === "string" &&
             data.access_token.trim()
         ) {
             this.irctcAccessToken = data.access_token.trim();
-            resolveTokenCapture(true);
-            console.log("[AUTH] IRCTC access token captured successfully.");
-            console.log(
-                "[AUTH] Token expiry:",
-                data.expires_in || "unknown",
-                "seconds"
-            );
+            this.irctcTokenCount = (this.irctcTokenCount || 0) + 1;
+            console.log(`[AUTH] Token capture #${this.irctcTokenCount} | Keys: ${foundKeys.join(', ')} | Total token fields: ${foundKeys.length}`);
+            console.log("[AUTH] Token expiry:", data.expires_in || "unknown", "seconds");
         }
     } catch (error) {
         console.warn("[AUTH] Token capture error:", error.message);
@@ -6638,6 +6757,16 @@ await this.checkPreLoginAvailabilityFromUI(bookingData);
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
 this.page.on('response', tokenResponseHandler);
+const ngetDebugResponseHandler = (res) => {
+    try {
+        const url = res.url();
+        const status = res.status();
+        if (url.includes('/nget/error') || (url.includes('irctc.co.in') && status >= 400)) {
+            console.log(`[DEBUG HTTP] ${status} ${res.request().method()} -> ${url}`);
+        }
+    } catch (_) {}
+};
+this.page.on('response', ngetDebugResponseHandler);
 // EXISTING AUTO LOGIN / SESSION CHECK
 await this.autoLogin(username, password);
 
@@ -6723,9 +6852,14 @@ var rawPrimaryPay = String(
     ''
 ).trim().toUpperCase();
 
+var verifiedPaymentMethod = String(
+    stepResult?.paymentMethod || ''
+).trim().toUpperCase();
+
 var paymentValue = String(
-    stepResult?.paymentMethod ||
-    (rawAltPay && rawPrimaryPay && rawAltPay !== rawPrimaryPay ? rawAltPay : (rawPrimaryPay || rawAltPay))
+    verifiedPaymentMethod ||
+    rawPrimaryPay ||
+    rawAltPay
 ).trim().toUpperCase();
 
 var qrSelector = null;
@@ -8061,6 +8195,7 @@ console.log(
     finalPNR
 );
 this.page.off('response', tokenResponseHandler);
+this.page.off('response', ngetDebugResponseHandler);
 return {
     success: true,
     supported: true,
@@ -8071,6 +8206,7 @@ return {
 
 } catch (error) {
     this.page.off('response', tokenResponseHandler);
+    this.page.off('response', ngetDebugResponseHandler);
     console.error(
         '[API] Sequence execution failed:',
         error.message
