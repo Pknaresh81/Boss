@@ -3573,13 +3573,12 @@ win.webContents.on('did-navigate', async (event, url) => {
         }
     }
 );
-   
    win.on('closed', () => {
         win = null;
         if (BrowserWindow.getAllWindows().length === 0 && process.platform !== 'darwin') {
             app.quit();
         }
-    });
+    });   
 }
 
 // ==========================================
