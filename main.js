@@ -3618,14 +3618,12 @@ async function saveUserSession(
                 });
 
         const cookieString =
-            cookies && cookies.length
-                ? cookies
-                    .map(
-                        c =>
-                            `${c.name}=${c.value}`
-                    )
-                    .join('; ')
-                : '';
+    cookies && cookies.length
+        ? cookies
+            .filter(c => !/^(_abck|bm_s|bm_sz|bm_so|bm_lso)$/i.test(c.name))
+            .map(c => `${c.name}=${c.value}`)
+            .join('; ')
+        : '';
 
         const storageData =
             await targetWindow

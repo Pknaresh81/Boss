@@ -2131,7 +2131,7 @@ result = await this.page.evaluate(script);
         var payload = JSON.parse(atob(base64Data));
         var diagnosticLogs = [];
         function getRandomRetryWaitMs() {
-    return Math.floor(Math.random() * (1500 - 800 + 1)) + 800;
+    return Math.floor(Math.random() * (2000 - 1000 + 1)) + 1000;
 }
         function getWEB4ToastError() {
             var toastDetails = Array.from(document.querySelectorAll('.ui-toast-detail'));
@@ -2629,9 +2629,10 @@ result = await this.page.evaluate(script);
                     await new Promise(function(r) { setTimeout(r, 300); });
                     if (findFreshTrainCard()) {
                         diagnosticLogs.push('Fresh train list loaded after Modify Search.');
-                        return true;
+                        break;
                     }
                 }
+                await new Promise(function(r) { setTimeout(r, 600); });
                 return true;
             }
 
@@ -7723,8 +7724,132 @@ console.log(
 // Payment verification ko QR detect hote hi immediately call nahi karna.
 // Pehle payment page ko success/confirmation state mein aane denge.
 let paymentCompleted = false;
+
+let paymentWasCancelled = false;
+let paymentPageClosed = false;
+let paymentCancelReason = '';
+
+const paymentProviderPageHandlers = new Map();
+
+const isPaymentProviderUrl = (url) =>
+    /phonepe\.com|razorpay\.com|paytm/i.test(String(url || ''));
+
+const isPaymentSuccessUrl = (url) =>
+    /booking-confirm|payment.?success|transaction.?success|status=success/i.test(
+        String(url || '').toLowerCase()
+    );
+
+const markPaymentCancelled = (reason) => {
+    if (paymentWasCancelled) return;
+
+    paymentWasCancelled = true;
+    paymentCancelReason = reason || 'Payment cancelled by user.';
+};
+
+const handlePaymentPageClose = () => {
+    paymentPageClosed = true;
+    markPaymentCancelled('Payment page closed by user.');
+};
+
+// Provider ke alag tab ko bhi monitor karo.
+const attachPaymentProviderMonitor = (providerPage) => {
+    if (!providerPage || providerPage.isClosed()) return;
+    if (paymentProviderPageHandlers.has(providerPage)) return;
+
+    const state = {
+        lastUrl: String(providerPage.url() || '')
+    };
+
+    const onProviderNavigation = (frame) => {
+        if (frame !== providerPage.mainFrame()) return;
+
+        const newUrl = String(frame.url() || '');
+        const oldUrl = state.lastUrl;
+
+        if (isPaymentSuccessUrl(newUrl)) {
+            state.lastUrl = newUrl;
+            return;
+        }
+
+        // Same URL par dobara navigation = likely page refresh.
+        if (newUrl && oldUrl && newUrl === oldUrl) {
+            markPaymentCancelled('Payment page refreshed by user.');
+        }
+        // Provider page se bahar jaana = Back / page navigation.
+        else if (
+            isPaymentProviderUrl(oldUrl) &&
+            newUrl &&
+            !isPaymentProviderUrl(newUrl)
+        ) {
+            markPaymentCancelled('Payment page left by user.');
+        }
+
+        state.lastUrl = newUrl;
+    };
+
+    const onProviderClose = () => {
+        markPaymentCancelled('Payment provider page closed by user.');
+    };
+
+    providerPage.on('framenavigated', onProviderNavigation);
+    providerPage.on('close', onProviderClose);
+
+    paymentProviderPageHandlers.set(providerPage, {
+        onProviderNavigation,
+        onProviderClose
+    });
+};
+
+const scanPaymentProviderPages = async () => {
+    try {
+        const browserPages = await this.page.browser().pages();
+
+        for (const providerPage of browserPages) {
+            if (providerPage.isClosed()) continue;
+
+            const providerUrl = String(providerPage.url() || '');
+
+            if (isPaymentProviderUrl(providerUrl)) {
+                attachPaymentProviderMonitor(providerPage);
+
+                // Provider page par actual cancellation text bhi check karo.
+                try {
+                    const providerText = await providerPage.evaluate(() =>
+                        String(document.body?.innerText || '').toLowerCase()
+                    );
+
+                    if (
+                        providerText.includes('payment cancelled') ||
+                        providerText.includes('payment canceled') ||
+                        providerText.includes('transaction cancelled') ||
+                        providerText.includes('transaction canceled') ||
+                        providerText.includes('you cancelled the payment') ||
+                        providerText.includes('you have cancelled the payment')
+                    ) {
+                        markPaymentCancelled(
+                            'Payment cancelled on provider page.'
+                        );
+                    }
+                } catch (_) {}
+            }
+        }
+    } catch (error) {
+        console.warn(
+            '[PAYMENT] Provider page scan failed:',
+            error.message
+        );
+    }
+};
+
+this.page.on('close', handlePaymentPageClose);
+
+// QR already visible hone ke baad available provider tabs monitor karo.
+await scanPaymentProviderPages();
+
 let paymentFailed = false;
 let confirmedPagePNR = null;
+let paymentCancelled = false;
+
 // Payment confirmation ke liye maximum 5 minutes.
 const paymentConfirmationDeadline = Date.now() + (5 * 60 * 1000);
 for (
@@ -7739,8 +7864,14 @@ for (
     };
     try {
         if (!this.page || this.page.isClosed()) {
-            throw new Error('Payment page closed.');
-        }
+    paymentCancelled = true;
+    paymentCancelReason = 'Payment page closed by user.';
+}
+
+if (paymentCancelled) {
+    paymentFailed = true;
+    break;
+}
 await new Promise(function(resolve) {
     setTimeout(resolve, 300);
 });
@@ -7758,6 +7889,7 @@ const pnrMatch = bodyText.match(
     /\bPNR(?:\s*(?:Number|No\.?))?\s*[:#-]?\s*([0-9]{10})\b/i
 );
 const pnr = pnrMatch ? pnrMatch[1] : null;
+
 // Confirmation URL par pahunchna hi confirmation
 // page detect karne ke liye kaafi hai.
 // PNR alag se extract kiya jayega.
@@ -7769,6 +7901,15 @@ const success =
     body.includes('payment completed') ||
     body.includes('transaction successful') ||
     body.includes('transaction completed');
+
+    const cancelled =
+    body.includes('payment cancelled') ||
+    body.includes('payment canceled') ||
+    body.includes('transaction cancelled') ||
+    body.includes('transaction canceled') ||
+    body.includes('you cancelled the payment') ||
+    body.includes('you have cancelled the payment');
+
     const failed =
         !bookingConfirmed &&
         (
@@ -7819,13 +7960,14 @@ const success =
             }
         }
         return {
-            success,
-            failed,
-            remainingTime,
-            bookingConfirmed,
-            pnr,
-            url
-        };
+    success,
+    failed,
+    cancelled,
+    remainingTime,
+    bookingConfirmed,
+    pnr,
+    url
+};
     });
     } catch (e) {
         const errorMessage =
@@ -7841,6 +7983,7 @@ const success =
         });
         continue;
     }
+    await scanPaymentProviderPages();
     // LIVE QR TIMER UPDATE
     try {
         if (
@@ -7880,6 +8023,37 @@ const success =
         }
         break;
     }
+
+// PAYMENT CANCELLED / PAGE CLOSED
+if (
+    paymentState.cancelled ||
+    paymentWasCancelled ||
+    paymentPageClosed
+) {
+    paymentFailed = true;
+
+    if (paymentState.cancelled) {
+        markPaymentCancelled(
+            'Payment cancellation detected on payment page.'
+        );
+    }
+
+    if (paymentPageClosed) {
+        markPaymentCancelled('Payment page closed by user.');
+    }
+
+    try {
+        if (
+            this.qrCallbacks &&
+            typeof this.qrCallbacks.hideQR === 'function'
+        ) {
+            this.qrCallbacks.hideQR();
+        }
+    } catch (_) {}
+
+    break;
+}
+
     // PAYMENT FAILURE
     if (paymentState.failed) {
         paymentFailed = true;
@@ -7906,16 +8080,48 @@ const success =
         setTimeout(resolve, 1000);
     });
 }
+
+try {
+    this.page.off('close', handlePaymentPageClose);
+
+    for (const [providerPage, handlers] of paymentProviderPageHandlers) {
+        try {
+            providerPage.off(
+                'framenavigated',
+                handlers.onProviderNavigation
+            );
+            providerPage.off('close', handlers.onProviderClose);
+        } catch (_) {}
+    }
+
+    paymentProviderPageHandlers.clear();
+} catch (_) {}
+
 if (paymentFailed) {
-    this.sendProgress(
-        'PAYMENT FAILED',
-        'Payment failed.',
+    try {
+        if (
+            this.qrCallbacks &&
+            typeof this.qrCallbacks.hideQR === 'function'
+        ) {
+            this.qrCallbacks.hideQR();
+        }
+    } catch (_) {}
+
+    const finalCancelReason =
+        paymentCancelReason ||
+        'Payment cancelled or failed. Status unconfirmed.';
+
+    this.sendBookingStatus(
+        'PAYMENT CANCELLED',
+        finalCancelReason,
         0
     );
+
     throw new Error(
-        'Payment failed. Confirmation page ne failure indicate kiya.'
+        'PAYMENT CANCELLED: ' + finalCancelReason
     );
 }
+
 if (!paymentCompleted) {
     try {
         if (
