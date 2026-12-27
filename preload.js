@@ -3,6 +3,12 @@ const {
     ipcRenderer
 } = require('electron');
 
+function bindListener(channel, handler) {
+    const wrapped = (_event, data) => handler(data);
+    ipcRenderer.on(channel, wrapped);
+    return () => ipcRenderer.removeListener(channel, wrapped);
+}
+
 contextBridge.exposeInMainWorld(
     'electronAPI',
     {
@@ -50,16 +56,12 @@ prepareBrowsers: () =>
 
     ),
 
-
     // ==========================================
 // WL CONFIRMATION BRIDGE
 // ==========================================
 
-onWLDecisionRequest: (callback) => {
-    ipcRenderer.on('wl-decision-request', (_event, data) => {
-        callback(data);
-    });
-},
+onWLDecisionRequest: (callback) =>
+    bindListener('wl-decision-request', callback),
 
 sendWLDecision: (windowId, decision) => {
     return ipcRenderer.invoke(
@@ -130,13 +132,7 @@ sendWLDecision: (windowId, decision) => {
             ),
 
         onShowCaptcha: (callback) =>
-            ipcRenderer.on(
-                'show-captcha-modal',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
+            bindListener('show-captcha-modal', callback),
 
         // ==========================================
         // WINDOW
@@ -191,77 +187,26 @@ sendWLDecision: (windowId, decision) => {
             ),
 
         onMiniWindowData: (callback) =>
-            ipcRenderer.on(
-                'mini-window-data',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
+            bindListener('mini-window-data', callback),
 
-            onMiniWindowDataUpdate: (callback) =>
-    ipcRenderer.on(
-        'mini-window-data-update',
-        (
-            event,
-            data
-        ) => callback(data)
-    ),
+        onMiniWindowDataUpdate: (callback) =>
+            bindListener('mini-window-data-update', callback),
 
           
-           onBookingLockUpdate: (callback) =>
-            ipcRenderer.on(
-                'booking-lock-update',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
+       onBookingLockUpdate: (callback) =>
+            bindListener('booking-lock-update', callback),
 
         onBookingProgress: (callback) =>
-            ipcRenderer.on(
-                'booking-progress',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
-
-              // ==========================================
-        // QR PAYMENT POPUP
-        // ==========================================
+            bindListener('booking-progress', callback),
 
         onPaymentQR: (callback) =>
-            ipcRenderer.on(
-                'payment-qr-show',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
+            bindListener('payment-qr-show', callback),
 
         onPaymentQRHide: (callback) =>
-            ipcRenderer.on(
-                'payment-qr-hide',
-                () => callback()
-            ),
+            bindListener('payment-qr-hide', () => callback()),
 
         onPaymentQRTimer: (callback) =>
-            ipcRenderer.on(
-                'payment-qr-timer',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
-            onPaymentQRTimer: (callback) =>
-            ipcRenderer.on(
-                'payment-qr-timer',
-                (
-                    event,
-                    data
-                ) => callback(data)
-            ),
+            bindListener('payment-qr-timer', callback),
 
         // ==========================================
         // SEARCH ROUTE TRAINS (Naya Function)

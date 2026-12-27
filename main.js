@@ -335,6 +335,31 @@ async function cleanupBossProfileAfterClose(config) {
     }
 }
 
+async function clearPaymentGatewayCookiesCDP(page, gatewayDomains = []) {
+    if (!page || typeof page.createCDPSession !== 'function') return;
+    let client = null;
+    try {
+        client = await page.createCDPSession();
+        const { cookies } = await client.send('Network.getAllCookies');
+        const targets = (cookies || []).filter(c => {
+            const d = String(c.domain || '').toLowerCase();
+            return gatewayDomains.some(g => d.includes(g)) && !d.includes('irctc.co.in');
+        });
+        for (const c of targets) {
+            await client.send('Network.deleteCookies', {
+                name: c.name,
+                domain: c.domain,
+                path: c.path || '/'
+            }).catch(() => {});
+        }
+    } catch (_) {
+    } finally {
+        if (client) {
+            await client.detach().catch(() => {});
+        }
+    }
+}
+
 let licenseVerified = false;
 let activeLicenseScope = null;
 
@@ -1767,9 +1792,6 @@ const firefoxHeight = 600;
 const firefoxX = Math.max(0, workArea.width - firefoxWidth - 10);
 const firefoxY = Math.min(160, Math.max(0, workArea.height - firefoxHeight));
 
-// Firefox ko pehle se right-side position dena
-const fs = require('fs');
-
 const xulStorePath = require('path').join(
     config.userDataDir,
     'xulstore.json'
@@ -3001,6 +3023,16 @@ if (
     );
 }
 
+if (config.type !== 'WEB4') {
+    await clearPaymentGatewayCookiesCDP(page, [
+        'razorpay.com',
+        'paytm.in',
+        'phonepe.com',
+        'juspay.in',
+        'ccavenue.com'
+    ]);
+}
+
        const apiEngine = new APIEngine(
     page,
     miniWin,
@@ -3842,6 +3874,12 @@ const captchaStates = {
         resolve: null,
         reject: null,
         timeout: null
+    },
+    WEB4: {
+        active: false,
+        resolve: null,
+        reject: null,
+        timeout: null
     }
 };
 
@@ -4106,15 +4144,21 @@ ipcMain.handle(
 
         try {
 
-            const result =
-                await startManualLogin(
-                    browserChoice,
-                    credentials,
-                    {
-                        timeout:
-                            30 * 60 * 1000
-                    }
-                );
+            const loginBrowserConfig = getBrowserConfig(browserChoice);
+        const loginSessionDir = activeLicenseScope
+            ? path.join(app.getPath('userData'), 'LicenseData', activeLicenseScope, 'Sessions')
+            : path.join(__dirname, 'Boss');
+
+        const result = await startManualLogin(
+            browserChoice,
+            credentials,
+            {
+                timeout: 30 * 60 * 1000,
+                browserConfig: loginBrowserConfig,
+                sessionDir: loginSessionDir,
+                disconnectAfterLogin: true
+            }
+        );
 
             if (!result?.success) {
 
@@ -4471,6 +4515,16 @@ if (!page) {
 
     const tatkalProxy = syncedTatkalProxy || activeProxyByBrowser.get(config.type) || null;
             await applyProxyAuthToBrowser(browser, page, tatkalProxy);
+
+            if (config.type !== 'WEB4') {
+                await clearPaymentGatewayCookiesCDP(page, [
+                    'razorpay.com',
+                    'paytm.in',
+                    'phonepe.com',
+                    'juspay.in',
+                    'ccavenue.com'
+                ]);
+            }
 
             const apiEngine =
     new APIEngine(

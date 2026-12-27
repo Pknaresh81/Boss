@@ -464,6 +464,43 @@ async detectRetryPageStatus() {
         }
     }
 
+    // AUTO-DISMISS LAST TRANSACTION DETAIL POPUP AFTER LOGIN
+    async dismissLastTransactionPopupIfPresent(timeoutMs = 3000) {
+        if (!this.page || this.page.isClosed()) return false;
+        const deadline = Date.now() + timeoutMs;
+
+        while (Date.now() < deadline) {
+            try {
+                const clicked = await this.page.evaluate(() => {
+                    const buttons = Array.from(document.querySelectorAll('button'));
+                    const target = buttons.find((btn) => {
+                        const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+                        const text = (btn.textContent || '').trim().toLowerCase();
+                        const rect = btn.getBoundingClientRect();
+                        const visible = rect.width > 0 && rect.height > 0;
+                        return visible && (
+                            aria.includes('last transaction detail') ||
+                            (text === 'close' && btn.closest('[role="dialog"], .ui-dialog, .modal, .p-dialog'))
+                        );
+                    });
+
+                    if (!target) return false;
+                    target.click();
+                    return true;
+                });
+
+                if (clicked) {
+                    await this.delay(250);
+                    return true;
+                }
+            } catch (_) {}
+
+            await this.delay(250);
+        }
+
+        return false;
+    }
+
 // PRE-LOGIN AVAILABILITY & FARE CHECK (NO TOKEN = NO 409, WORKS ON WEB/WEB2/WEB3/WEB4)
 async checkPreLoginAvailabilityFromUI(bookingData) {
     if (!this.page || this.page.isClosed()) return;
@@ -864,6 +901,7 @@ async autoLogin(username, password) {
             'LOGIN SESSION ACTIVE',
             15
         );
+        await this.dismissLastTransactionPopupIfPresent(2000);
         return true;
     }
 
@@ -1251,6 +1289,9 @@ async autoLogin(username, password) {
                 'LOGIN SUCCESS',
                 15
             );
+
+            await this.dismissLastTransactionPopupIfPresent(3000);
+
        } catch (loginWaitError) {
             const loginErrText = await this.page.evaluate(() => {
                 const nodes = Array.from(document.querySelectorAll(
@@ -5733,30 +5774,93 @@ closeAnyIRCTCErrors();
             }
 
             var payAndBookBtn = null;
+            async function clearScopedPaymentStateBeforeRetry(retryNum) {
+                try {
+                    const clearedKeys = await (async function() {
+                        const removed = [];
+                        try {
+                            if (window.sessionStorage) {
+                                const ssKeys = Object.keys(window.sessionStorage);
+                                for (let i = 0; i < ssKeys.length; i++) {
+                                    const k = ssKeys[i];
+                                    if (/pay|txn|upi|qr|pg|gateway|order|razor|phonepe|paytm|juspay|ccavenue/i.test(k)) {
+                                        window.sessionStorage.removeItem(k);
+                                        removed.push('ss:' + k);
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        try {
+                            if (window.localStorage) {
+                                const lsKeys = Object.keys(window.localStorage);
+                                for (let i = 0; i < lsKeys.length; i++) {
+                                    const k = lsKeys[i];
+                                    if (/pay|txn|upi|qr|pg|gateway|order|razor|phonepe|paytm/i.test(k) && !/auth|token|user|login/i.test(k)) {
+                                        window.localStorage.removeItem(k);
+                                        removed.push('ls:' + k);
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        window.__bossPaymentAttemptKey = 'pay-' + Date.now() + '-' + retryNum;
+                        return removed;
+                    })();
+                    diagnosticLogs.push(
+                        '[PAYMENT RESET] Scoped payment storage cleared (retry #' + retryNum + ', keys=' + clearedKeys.length + ').'
+                    );
+                } catch (resetErr) {
+                    diagnosticLogs.push('[PAYMENT RESET WARN] ' + (resetErr && resetErr.message ? resetErr.message : String(resetErr)));
+                }
+            }
+
             async function reselectRequestedPayment() {
+                await clearScopedPaymentStateBeforeRetry(payBookRetry);
+
                 if (!isFirefoxWEB4Payment) {
-                    var multiOption = Array.from(document.querySelectorAll('.bank-type')).find(function(el) {
-                        if (!el || !el.isConnected || el.offsetParent === null) return false;
+                    // Step ko fresh re-trigger karne ke liye pehle kisi aur tab/state se reset ya Multiple Payment Service re-open karo
+                    const allTabs = Array.from(document.querySelectorAll('.bank-type')).filter(function(el) {
+                        return el && el.isConnected && el.offsetParent !== null;
+                    });
+                    const multiOption = allTabs.find(function(el) {
                         return String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase().includes('MULTIPLE PAYMENT SERVICE');
                     });
+                    const otherTab = allTabs.find(function(el) {
+                        return el !== multiOption && !String(el.innerText || '').toUpperCase().includes('MULTIPLE PAYMENT SERVICE');
+                    });
+                    if (otherTab) {
+                        try { otherTab.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                        otherTab.click();
+                        await new Promise(function(r) { setTimeout(r, 180); });
+                    }
                     if (multiOption) {
+                        try { multiOption.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
                         multiOption.click();
-                        await new Promise(function(r) { setTimeout(r, 90); });
+                        await new Promise(function(r) { setTimeout(r, 260); });
                     }
                 }
-                var wantedProvider = String(activeProviderName || '').replace(/\s+/g, ' ').trim().toUpperCase();
-             
-var retryProvider = isFirefoxWEB4Payment
-    ? findProviderOnScreen(activeProviderName, activeWeb4PaymentAlt)
 
-                 : Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type')).find(function(el) {
-                     if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
-                     var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
-                     return txt === wantedProvider || (wantedProvider.length > 0 && txt.includes(wantedProvider) && txt.length <= 80);
-                 });
+                var wantedProvider = String(activeProviderName || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                var retryProvider = null;
+                for (var pPoll = 0; pPoll < 15; pPoll++) {
+                    retryProvider = isFirefoxWEB4Payment
+                        ? findProviderOnScreen(activeProviderName, activeWeb4PaymentAlt)
+                        : Array.from(document.querySelectorAll('.border-all.link, .col-pad a, .col-pad button, .bank-type')).find(function(el) {
+                            if (!el || !el.isConnected || el.offsetParent === null || el.disabled === true) return false;
+                            var txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                            return txt === wantedProvider || (wantedProvider.length > 0 && txt.includes(wantedProvider) && txt.length <= 80);
+                        });
+                    if (retryProvider) break;
+                    await new Promise(function(r) { setTimeout(r, 120); });
+                }
+
                 if (!retryProvider) return false;
-                retryProvider.click();
-                await new Promise(function(r) { setTimeout(r, 100); });
+                try { retryProvider.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (_) {}
+                if (isFirefoxWEB4Payment) {
+                    clickWeb4ElementReal(retryProvider);
+                } else {
+                    retryProvider.click();
+                }
+                await new Promise(function(r) { setTimeout(r, 220); });
                 return true;
             }
 
@@ -5978,8 +6082,13 @@ if (hasPayErr) {
 
     closeAnyIRCTCErrors();
 
+    var freshRetryDelayMs = Math.min(
+        6000,
+        1000 * Math.pow(1.25, Math.max(0, payBookRetry - 1))
+    ) + Math.floor(Math.random() * 500);
+    diagnosticLogs.push('[PAYMENT BACKOFF] Waiting ' + Math.round(freshRetryDelayMs) + 'ms before fresh payment re-trigger.');
     await new Promise(function(resolve) {
-        setTimeout(resolve, getRandomRetryWaitMs());
+        setTimeout(resolve, Math.round(freshRetryDelayMs));
     });
 
     break;

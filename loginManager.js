@@ -106,7 +106,7 @@ async function startManualLogin(browserChoice, credentials, options = {}) {
             );
         }, { timeout, polling: 1000 });
 
-        const cookies = await page.cookies('https://www.irctc.co.in');
+        const cookies = await page.cookies('https://www.irctc.co.in').catch(() => []);
         const cookieMap = new Map();
         for (const c of cookies || []) {
             if (!c?.name) continue;
@@ -133,12 +133,17 @@ async function startManualLogin(browserChoice, credentials, options = {}) {
         );
         fs.writeFileSync(sessionFilePath, JSON.stringify(sessionData, null, 2), 'utf8');
 
+       if (options.disconnectAfterLogin && browser) {
+            try { browser.disconnect(); } catch (_) {}
+        }
+
         return {
             success: true,
             browser,
             page,
             session: sessionData
         };
+
     } catch (error) {
         console.error('[LOGIN ERROR]', error.message);
         return { success: false, error: error.message };

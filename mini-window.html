@@ -990,15 +990,35 @@ if (remainingMs <= 0) {
 // =========================================
 // WL CONFIRMATION POPUP LISTENER
 // =========================================
-
 let activeWLWindowId = null;
+let wlSubmitting = false;
+
+function resetWLPopupState() {
+    const card = document.getElementById('wl-confirm-card');
+    const proceedBtn = document.getElementById('wl-proceed-btn');
+    const cancelBtn = document.getElementById('wl-cancel-btn');
+
+    activeWLWindowId = null;
+    wlSubmitting = false;
+
+    if (proceedBtn) {
+        proceedBtn.disabled = false;
+        proceedBtn.style.pointerEvents = 'auto';
+    }
+    if (cancelBtn) {
+        cancelBtn.disabled = false;
+        cancelBtn.style.pointerEvents = 'auto';
+    }
+    if (card) {
+        card.style.display = 'none';
+    }
+}
 
 if (
     window.electronAPI &&
     typeof window.electronAPI.onWLDecisionRequest === 'function'
 ) {
     window.electronAPI.onWLDecisionRequest((data) => {
-
         const card = document.getElementById('wl-confirm-card');
         const number = document.getElementById('wl-confirm-number');
 
@@ -1007,25 +1027,36 @@ if (
             return;
         }
 
+        wlSubmitting = false;
         activeWLWindowId = String(data.windowId);
 
-        number.textContent = data.wlNumber || 'WL';
+        const proceedBtn = document.getElementById('wl-proceed-btn');
+        const cancelBtn = document.getElementById('wl-cancel-btn');
+        if (proceedBtn) {
+            proceedBtn.disabled = false;
+            proceedBtn.style.pointerEvents = 'auto';
+        }
+        if (cancelBtn) {
+            cancelBtn.disabled = false;
+            cancelBtn.style.pointerEvents = 'auto';
+        }
 
+        number.textContent = data.wlNumber || 'WL';
         card.style.display = 'block';
 
         console.log('[WL] Confirmation popup shown:', data);
     });
 }
 
-let wlSubmitting = false;
-
 async function sendWLUserDecision(decision) {
-    const card = document.getElementById('wl-confirm-card');
     const proceedBtn = document.getElementById('wl-proceed-btn');
     const cancelBtn = document.getElementById('wl-cancel-btn');
 
     if (!activeWLWindowId || wlSubmitting) {
-        console.warn('[WL] No active request or already submitting.');
+        console.warn('[WL] No active request or already submitting.', {
+            activeWLWindowId,
+            wlSubmitting
+        });
         return;
     }
 
@@ -1041,26 +1072,27 @@ async function sendWLUserDecision(decision) {
             decision
         );
 
-        if (result && result.success) {
-            if (card) card.style.display = 'none';
-            activeWLWindowId = null;
+        if (
+            result &&
+            (
+                result.success ||
+                /no pending|not found|expired/i.test(String(result.error || ''))
+            )
+        ) {
+            resetWLPopupState();
         } else {
             console.error('[WL] Decision response failed:', result);
+            wlSubmitting = false;
             if (proceedBtn) proceedBtn.disabled = false;
             if (cancelBtn) cancelBtn.disabled = false;
         }
     } catch (error) {
         console.error('[WL] Decision send error:', error);
+        wlSubmitting = false;
         if (proceedBtn) proceedBtn.disabled = false;
         if (cancelBtn) cancelBtn.disabled = false;
-    } finally {
-        wlSubmitting = false;
     }
 }
-
-// =========================================
-// WL BUTTON CLICK LISTENER
-// =========================================
 
 document.addEventListener('click', (event) => {
     const proceedBtn = event.target.closest('#wl-proceed-btn');
@@ -1708,6 +1740,7 @@ if (ipSelect) {
     }
 
 finalBookingDisplayed = false;
+resetWLPopupState();
     // Lock BEFORE IPC call
     automationRunning = true;
 
@@ -2048,6 +2081,7 @@ finalBookingDisplayed = true;
     automationRunning = false;
 
     automationTargetBrowser = null;
+    resetWLPopupState();
 
     console.log(
         `[MINI WINDOW] Booking execution lock released: ${releasedBrowser || "browser"}`
