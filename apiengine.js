@@ -577,10 +577,12 @@ async checkPreLoginAvailabilityFromUI(bookingData) {
             }
             this.sendAvailabilityFare(statusText, totalFare ? `₹${totalFare}` : '--');
             console.log(`[PRE-LOGIN AVL SUCCESS] ${statusText} | Fare: ₹${totalFare}`);
+            return statusText;
         }
     } catch (err) {
-        console.warn('[PRE-LOGIN AVL] Failed:', err.message);
-    }
+    console.warn('[PRE-LOGIN AVL] Failed:', err.message);
+    return null;
+}
 }
 async typeHumanLike(page, selector, text, {
     minDelay = 75,
@@ -2112,6 +2114,7 @@ result = await this.page.evaluate(script);
                 if (Array.isArray(parsed)) return parsed;
                 if (parsed && Array.isArray(parsed.masterPassengerList)) return parsed.masterPassengerList;
             }
+            return null;
         } catch (error) {}
         return null;
     }
@@ -6862,7 +6865,32 @@ const tokenResponseHandler = async (response) => {
     }
 };
 // PRE-LOGIN AVAILABILITY & FARE
-await this.checkPreLoginAvailabilityFromUI(bookingData);
+const preLoginAvailabilityStatus =
+    await this.checkPreLoginAvailabilityFromUI(bookingData);
+
+console.log(
+    '[PRE-LOGIN STOP CHECK] Availability:',
+    preLoginAvailabilityStatus
+);
+
+if (
+    /REGRET|NOT\s*AVAILABLE|NO\s+SEATS?\s+AVAILABLE/i.test(
+        String(preLoginAvailabilityStatus || '')
+    )
+) {
+    const stopMessage =
+        'NO SEAT AVAILABLE - ' + preLoginAvailabilityStatus;
+
+    console.log('[BOOKING STOP]', stopMessage);
+
+    this.sendBookingStatus(
+        stopMessage,
+        'NO SEAT AVAILABLE',
+        0
+    );
+
+    throw new Error(stopMessage);
+}
 
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
