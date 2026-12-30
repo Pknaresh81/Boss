@@ -6598,15 +6598,7 @@ result = {
         message: result.message
     };
 }
-    // 5. BOOKING PAYMENT INITIALIZATION (SKIPPED/HANDLED IN STEP 4)
-    async bookingInitPayment(bookingData, clientTransactionId, totalAmount = null, bankId = 113) {
-    await this.delay(300);
-    return {
-        status: 200,
-        success: true,
-        message: 'Payment page and QR code successfully triggered.'
-    };
-}
+
     // SAFE BOOKING RESPONSE SUMMARY (no credentials/payment tokens)
 logBookingResponse(stage, responseData, httpStatus = null) {
         const data = responseData && typeof responseData === 'object' ? responseData : {};
@@ -6982,7 +6974,7 @@ var rawAltPay = String(
     bookingData.alternativePayment ||
     ''
 ).trim().toUpperCase();
-
+ 
 var rawPrimaryPay = String(
     bookingData.payment ||
     bookingData.paymentType ||
