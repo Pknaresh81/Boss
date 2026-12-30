@@ -110,7 +110,7 @@ async function startManualLogin(browserChoice, credentials, options = {}) {
         const cookieMap = new Map();
         for (const c of cookies || []) {
             if (!c?.name) continue;
-            if (/^(_abck|bm_s|bm_sz|bm_so|bm_lso)$/i.test(c.name)) continue;
+           // if (/^(_abck|bm_s|bm_sz|bm_so|bm_lso)$/i.test(c.name)) continue;
             cookieMap.set(c.name, c.value);
         }
 
