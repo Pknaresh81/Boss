@@ -3607,10 +3607,26 @@ win.webContents.on('did-navigate', async (event, url) => {
 );
    win.on('closed', () => {
         win = null;
-        if (BrowserWindow.getAllWindows().length === 0 && process.platform !== 'darwin') {
+
+        for (const [id, miniWin] of miniAutomationWindows.entries()) {
+            if (miniWin && !miniWin.isDestroyed()) {
+                miniWin.close();
+            }
+            miniAutomationWindows.delete(id);
+        }
+        miniAutomationWindowsByBrowser.clear();
+
+        for (const [type, qrWin] of qrPaymentWindows.entries()) {
+            if (qrWin && !qrWin.isDestroyed()) {
+                qrWin.close();
+            }
+            qrPaymentWindows.delete(type);
+        }
+
+        if (process.platform !== 'darwin') {
             app.quit();
         }
-    });   
+    });
 }
 
 // ==========================================

@@ -230,35 +230,186 @@ async detectRetryPageStatus() {
         }
         return entry;
     }
-    inspectJwtExpiry(token) {
-        const value = String(token || '').replace(/^Bearer\s+/i, '').trim();
-        if (!value) return { present: false, validFormat: false, expired: null, expiresAt: null, reason: 'JWT missing' };
-        const parts = value.split('.');
-        if (parts.length !== 3) return { present: true, validFormat: false, expired: null, expiresAt: null, reason: 'Token is not a standard three-part JWT' };
-        try {
-            const payloadText = Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-            const payload = JSON.parse(payloadText);
-            if (!payload.exp) return { present: true, validFormat: true, expired: null, expiresAt: null, reason: 'JWT has no exp claim; expiry cannot be verified' };
-            const expiresAt = Number(payload.exp) * 1000;
-            const expired = !Number.isFinite(expiresAt) || expiresAt <= Date.now();
-            return { present: true, validFormat: true, expired, expiresAt: Number.isFinite(expiresAt) ? new Date(expiresAt).toISOString() : null, reason: expired ? 'JWT expired' : 'JWT not expired' };
-        } catch (err) {
-            return { present: true, validFormat: false, expired: null, expiresAt: null, reason: 'JWT payload could not be decoded' };
-        }
+    
+inspectJwtExpiry(token) {
+    const value = String(token || '')
+        .trim()
+        .replace(/^Bearer\s+/i, '');
+
+    if (!value) {
+        return {
+            present: false,
+            validFormat: false,
+            expired: null,
+            expiresAt: null,
+            reason: 'JWT missing'
+        };
     }
 
-    getBrowserJwtToken() {
-        const token = String(this.irctcAccessToken || '')
-            .trim()
-            .replace(/^Bearer\s+/i, '');
-        if (!token) return '';
-        const info = this.inspectJwtExpiry(token);
-        if (info && info.expired === true) {
-            this.sendDiagnostic('JWT_EXPIRED', 'Captured IRCTC JWT token expired.', info);
+    const parts = value.split('.');
+
+    if (parts.length !== 3 || parts.some(part => !part)) {
+        return {
+            present: true,
+            validFormat: false,
+            expired: null,
+            expiresAt: null,
+            reason: 'Token is not a standard three-part JWT'
+        };
+    }
+
+    try {
+        const payloadBase64 = parts[1]
+            .replace(/-/g, '+')
+            .replace(/_/g, '/');
+
+        const payloadText = Buffer.from(
+            payloadBase64,
+            'base64'
+        ).toString('utf8');
+
+        const payload = JSON.parse(payloadText);
+
+        if (
+            !payload ||
+            typeof payload !== 'object' ||
+            Array.isArray(payload)
+        ) {
+            throw new Error('Invalid JWT payload');
+        }
+
+        if (
+            typeof payload.exp !== 'number' ||
+            !Number.isFinite(payload.exp) ||
+            payload.exp <= 0
+        ) {
+            return {
+                present: true,
+                validFormat: true,
+                expired: null,
+                expiresAt: null,
+                reason: 'JWT expiry claim missing or invalid'
+            };
+        }
+
+        const expiresAtMs = payload.exp * 1000;
+
+        if (!Number.isFinite(expiresAtMs)) {
+            return {
+                present: true,
+                validFormat: false,
+                expired: null,
+                expiresAt: null,
+                reason: 'JWT expiry timestamp invalid'
+            };
+        }
+
+        // 30 seconds safety margin
+        const expired = expiresAtMs <= Date.now() + 30000;
+
+        // Optional not-before validation
+        let notYetValid = false;
+
+        if (payload.nbf !== undefined) {
+            const nbfMs = Number(payload.nbf) * 1000;
+
+            if (!Number.isFinite(nbfMs)) {
+                return {
+                    present: true,
+                    validFormat: false,
+                    expired: null,
+                    expiresAt: new Date(expiresAtMs).toISOString(),
+                    reason: 'JWT not-before claim invalid'
+                };
+            }
+
+            notYetValid = nbfMs > Date.now() + 30000;
+        }
+
+        return {
+            present: true,
+            validFormat: true,
+            expired: expired || notYetValid,
+            expiresAt: new Date(expiresAtMs).toISOString(),
+            reason: expired
+                ? 'JWT expired or near expiry'
+                : notYetValid
+                    ? 'JWT is not valid yet'
+                    : 'JWT format and expiry check passed'
+        };
+
+    } catch (err) {
+        return {
+            present: true,
+            validFormat: false,
+            expired: null,
+            expiresAt: null,
+            reason: 'JWT payload could not be decoded'
+        };
+    }
+}
+
+getBrowserJwtToken() {
+    const token = String(this.irctcAccessToken || '')
+        .trim()
+        .replace(/^Bearer\s+/i, '');
+
+    if (!token) {
+        return '';
+    }
+
+    const parts = token.split('.');
+
+    // Opaque access token: validate using captured expires_in
+    if (parts.length !== 3) {
+        const expiresAt = Number(this.irctcTokenExpiresAt);
+
+        if (
+            !Number.isFinite(expiresAt) ||
+            expiresAt <= Date.now() + 30000
+        ) {
+            this.sendDiagnostic(
+                'ACCESS_TOKEN_EXPIRED_OR_UNKNOWN',
+                'Opaque access token expiry missing or expired.',
+                {
+                    present: true,
+                    expiresAt: Number.isFinite(expiresAt)
+                        ? new Date(expiresAt).toISOString()
+                        : null
+                }
+            );
+
             return '';
         }
+
         return token;
     }
+
+    // Standard JWT: retain existing JWT validation
+    const info = this.inspectJwtExpiry(token);
+
+    if (!info || info.validFormat !== true) {
+        this.sendDiagnostic(
+            'JWT_INVALID_FORMAT',
+            'Captured JWT could not be validated.',
+            info || {}
+        );
+
+        return '';
+    }
+
+    if (info.expired !== false) {
+        this.sendDiagnostic(
+            'JWT_EXPIRED',
+            'Captured IRCTC JWT is expired or not currently valid.',
+            info
+        );
+
+        return '';
+    }
+
+    return token;
+}
 
     async getBrowserHealth() {
         if (!this.page || this.page.isClosed()) {
@@ -1650,18 +1801,40 @@ async autoRestoreSession() {
         }
         return data.captchaUrl || data.captchaImage || data.captcha || null;
     }
-    // COMMON HEADERS
-   async getHeaders(cookieHeader = '', referer = '') {
-        const headers = {
-            'Accept': 'application/json, text/plain, */*',
-            'Accept-Language': 'en-US,en;q=0.9',
-            'Content-Type': 'application/json',
-            'Client-Device-Id': 'WEB',
-            'X-Requested-With': 'XMLHttpRequest'
-        };
-        if (referer) headers['Referer'] = String(referer);
-        return headers;
+async getHeaders(referer = '') {
+    const accessToken = String(this.getBrowserJwtToken() || '')
+        .trim()
+        .replace(/^Bearer\s+/i, '');
+
+    if (!accessToken) {
+        this.sendDiagnostic(
+            'API_AUTH_TOKEN_MISSING',
+            'Protected API request stopped because access token is missing or expired.',
+            { browserType: this.browserType }
+        );
+
+        throw new Error(
+            'IRCTC API request stopped: access token missing/expired.'
+        );
     }
+
+    const headers = {
+        'Accept': 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Content-Type': 'application/json; charset=UTF-8',
+        'Client-Device-Id': 'WEB',
+        'X-Requested-With': 'XMLHttpRequest',
+        'Authorization': 'Bearer ' + accessToken,
+        'jwttoken': accessToken,
+        'Greq': String(Date.now())
+    };
+
+    if (referer) {
+        headers['Referer'] = String(referer);
+    }
+
+    return headers;
+}
     // SAFE RESPONSE PARSER
     async parseResponse(response) {
         try {
@@ -2007,6 +2180,20 @@ return responseData;
             !alternateRequestData.fromStation || !alternateRequestData.toStation) {
             throw new Error('Alternate availability payload mein station/date invalid hai.');
         }
+
+const accessToken = this.getBrowserJwtToken();
+
+if (!accessToken) {
+    this.sendDiagnostic(
+        'ALTERNATE_AVAILABILITY_AUTH_MISSING',
+        'Alternate availability request stopped because usable access token is missing.',
+        { browserType: this.browserType }
+    );
+    throw new Error('Alternate availability: IRCTC access token missing/expired hai.');
+}
+
+alternateRequestData.accessToken = accessToken;
+
         const script = `
             (async () => {
                 try {
@@ -2028,13 +2215,17 @@ return responseData;
                     };
                     const response = await fetch(url, {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json; charset=UTF-8",
-                            "Accept": "application/json, text/plain, */*",
-                            "Accept-Language": "en-US,en;q=0.9",
-                            "Client-Device-Id": "WEB",
-                            "Greq": String(new Date().getTime())
-                        },
+
+headers: {
+    "Content-Type": "application/json; charset=UTF-8",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Authorization": "Bearer " + String(d.accessToken).replace(/^Bearer\s+/i, ''),
+    "jwttoken": String(d.accessToken).replace(/^Bearer\s+/i, ''),
+    "Client-Device-Id": "WEB",
+    "Greq": String(Date.now())
+},
+
                         credentials: "include",
                         body: JSON.stringify(payload)
                     });
@@ -2081,16 +2272,28 @@ result = await this.page.evaluate(script);
     async getMasterPassengerList() {
         await this.delay(2000);
         if (!this.page || this.page.isClosed()) return null;
+        const accessToken = this.getBrowserJwtToken();
+
+if (!accessToken) {
+    this.sendDiagnostic(
+        'MASTER_PASSENGER_AUTH_MISSING',
+        'Master passenger list request stopped because usable access token is missing.',
+        { browserType: this.browserType }
+    );
+    return null;
+}
         const script = `
             (async () => {
                 try {                 
                     const res = await fetch("https://www.irctc.co.in/eticketing/protected/mapps1/masterpsgnlistenquiry", {
                         method: "GET",
                         headers: {
-                            "Accept": "application/json, text/plain, */*",
-                            "Client-Device-Id": "WEB",
-                            "Greq": String(Date.now()),                    
-                        },
+    "Accept": "application/json, text/plain, */*",
+    "Authorization": "Bearer __ACCESS_TOKEN__",
+    "jwttoken": "__ACCESS_TOKEN__",
+    "Client-Device-Id": "WEB",
+    "Greq": String(Date.now())
+},
                         credentials: "include"
                     });
                     const text = await res.text();
@@ -2101,6 +2304,10 @@ result = await this.page.evaluate(script);
             })();
         `;
         try {
+            const safeScript = script.replace(
+    /__ACCESS_TOKEN__/g,
+    accessToken.replace(/^Bearer\s+/i, '')
+);
            // Yeh naya code ensure karega ki request usi External Browser par chale jisme aapne login kiya hai
 let result;
 if (!this.page || this.page.isClosed()) {
@@ -2108,7 +2315,7 @@ if (!this.page || this.page.isClosed()) {
         `[${this.browserType}] External browser page available nahi hai.`
     );
 }
-result = await this.page.evaluate(script);
+result = await this.page.evaluate(safeScript);
             if (result && result.status === 200 && result.body) {
                 const parsed = JSON.parse(result.body);
                 if (Array.isArray(parsed)) return parsed;
@@ -5226,13 +5433,37 @@ if (firstWaitCycles === 1 && sinceFirstClick < 1200) {
     await new Promise(function(r) { setTimeout(r, 1200 - sinceFirstClick); });
 }
 
-        var ngetErr1 = detectIRCTCLogoutOrErrorPage();
-        if (ngetErr1) {
-            var shortLogoutMsg = 'SESSION LOGGED OUT: IRCTC SESSION EXPIRED';
-            diagnosticLogs.push('STOP (First Continue): ' + shortLogoutMsg);
-            await liveProgress('SESSION LOGGED OUT', shortLogoutMsg, 0);
-            return { success: false, error: shortLogoutMsg, logs: diagnosticLogs };
-        }
+       var ngetErr1 = detectIRCTCLogoutOrErrorPage();
+
+if (ngetErr1) {
+    diagnosticLogs.push(
+        '[LOGOUT DETECTOR MATCH] ' + ngetErr1
+    );
+
+    console.error(
+        '[LOGOUT DETECTOR DEBUG]',
+        ngetErr1
+    );
+
+    var shortLogoutMsg =
+        'SESSION LOGGED OUT: IRCTC SESSION EXPIRED';
+
+    diagnosticLogs.push(
+        'STOP (First Continue): ' + shortLogoutMsg
+    );
+
+    await liveProgress(
+        'SESSION LOGGED OUT',
+        shortLogoutMsg,
+        0
+    );
+
+    return {
+        success: false,
+        error: shortLogoutMsg,
+        logs: diagnosticLogs
+    };
+}
 
         var firstContinuePageText = String(document.body && document.body.innerText || '');
         var insufficientBerthPopup =
@@ -6828,34 +7059,56 @@ console.log(
     );
 }
 // CAPTURE IRCTC ACCESS TOKEN DURING LOGIN
-this.irctcAccessToken = "";
 this.irctcTokenCount = 0;
+
 const tokenResponseHandler = async (response) => {
     try {
         const responseUrl = new URL(response.url());
+
         if (
-            responseUrl.origin !== "https://www.irctc.co.in" ||
-            responseUrl.pathname !== "/authprovider/webtoken" ||
-            response.request().method() !== "POST"
+            responseUrl.origin !== 'https://www.irctc.co.in' ||
+            responseUrl.pathname !== '/authprovider/webtoken' ||
+            response.request().method() !== 'POST'
         ) {
             return;
         }
+
         if (!response.ok()) return;
+
         const data = await response.json();
-        const foundKeys = Object.keys(data || {}).filter(k => /token/i.test(k) && data[k]);
+
         if (
-            typeof data?.access_token === "string" &&
+            typeof data?.access_token === 'string' &&
             data.access_token.trim()
         ) {
             this.irctcAccessToken = data.access_token.trim();
-            this.irctcTokenCount = (this.irctcTokenCount || 0) + 1;
-            console.log(`[AUTH] Token capture #${this.irctcTokenCount} | Keys: ${foundKeys.join(', ')} | Total token fields: ${foundKeys.length}`);
-            console.log("[AUTH] Token expiry:", data.expires_in || "unknown", "seconds");
+
+            const expiresIn = Number(data.expires_in);
+
+            this.irctcTokenExpiresAt =
+                Number.isFinite(expiresIn) && expiresIn > 0
+                    ? Date.now() + expiresIn * 1000
+                    : null;
+
+            this.irctcTokenCount++;
+
+            console.log(
+                '[AUTH] Fresh token captured. Count:',
+                this.irctcTokenCount
+            );
+
+            console.log(
+                '[AUTH] Token expiry:',
+                data.expires_in || 'unknown',
+                'seconds'
+            );
         }
     } catch (error) {
-        console.warn("[AUTH] Token capture error:", error.message);
+        console.warn('[AUTH] Token capture error:', error.message);
     }
 };
+
+this.page.on('response', tokenResponseHandler);
 // PRE-LOGIN AVAILABILITY & FARE
 const preLoginAvailabilityStatus =
     await this.checkPreLoginAvailabilityFromUI(bookingData);
@@ -6886,7 +7139,7 @@ if (
 
 // RESTORE SAVED SESSION IF NEEDED
 await this.autoRestoreSession();
-this.page.on('response', tokenResponseHandler);
+
 const ngetDebugResponseHandler = (res) => {
     try {
         const url = res.url();
@@ -6897,8 +7150,66 @@ const ngetDebugResponseHandler = (res) => {
     } catch (_) {}
 };
 this.page.on('response', ngetDebugResponseHandler);
+
 // EXISTING AUTO LOGIN / SESSION CHECK
 await this.autoLogin(username, password);
+
+// LOGIN KE BAAD TOKEN EXPIRY CHECK
+console.log('[AUTH] Checking access token and remaining expiry...');
+
+const tokenWaitDeadline = Date.now() + 15000;
+let capturedAccessToken = '';
+
+while (Date.now() < tokenWaitDeadline) {
+    capturedAccessToken = this.getBrowserJwtToken();
+
+    if (capturedAccessToken) {
+        break;
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 250));
+}
+
+// Token missing or invalid
+if (!capturedAccessToken) {
+    throw new Error(
+        'VALID ACCESS TOKEN NOT AVAILABLE. Please login again.'
+    );
+}
+
+// Remaining expiry calculate karo
+const expiresAt = Number(this.irctcTokenExpiresAt);
+
+if (!Number.isFinite(expiresAt) || expiresAt <= 0) {
+    throw new Error(
+        'TOKEN EXPIRY UNKNOWN. Please login again before booking.'
+    );
+}
+
+const remainingSeconds = Math.floor(
+    (expiresAt - Date.now()) / 1000
+);
+
+console.log(
+    '[AUTH] Remaining token expiry:',
+    remainingSeconds,
+    'seconds'
+);
+
+// Minimum 480 seconds required
+if (remainingSeconds <= 480) {
+    console.error(
+        '[AUTH STOP] Token expiry is below required 500 seconds.'
+    );
+
+    throw new Error(
+        `TOKEN EXPIRY TOO LOW: ${remainingSeconds} seconds remaining. ` +
+        'Please login again. Minimum 500 seconds required for booking.'
+    );
+}
+
+console.log('[AUTH] Token expiry sufficient.');
+console.log('[AUTH] Booking allowed to continue.');
 
 try {
     console.log('[API] Starting complete booking sequence flow...');
