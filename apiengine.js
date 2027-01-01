@@ -1556,7 +1556,6 @@ async autoLogin(username, password) {
     );
 }
 
-
 // SAFE AUTO SESSION RESTORE
 async autoRestoreSession() {
     if (!this.page || this.page.isClosed()) {
@@ -7058,8 +7057,6 @@ console.log(
         'Journey date missing hai.'
     );
 }
-// CAPTURE IRCTC ACCESS TOKEN DURING LOGIN
-this.irctcTokenCount = 0;
 
 const tokenResponseHandler = async (response) => {
     try {
@@ -7108,7 +7105,13 @@ const tokenResponseHandler = async (response) => {
     }
 };
 
+// CLEAR PREVIOUS TOKEN BEFORE NEW LOGIN TOKEN CAPTURE
+this.irctcAccessToken = '';
+this.irctcTokenExpiresAt = null;
+this.irctcTokenCount = 0;
+
 this.page.on('response', tokenResponseHandler);
+
 // PRE-LOGIN AVAILABILITY & FARE
 const preLoginAvailabilityStatus =
     await this.checkPreLoginAvailabilityFromUI(bookingData);
